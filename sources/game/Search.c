@@ -1,5 +1,5 @@
 /* Search.c -- catalog search with a software fallback, probably Jim Luther's MoreFiles Search.c (provisional name). Notes: Research/notes/classic-Search.md */
-// COMPILER: CW10
+// COMPILER: CW11
 // COMPILE: -opt l4,schedule604
 // COMPILE-WHY: separately built library part (UI 2.1 headers, 604 scheduling): Research/classic/library-match.md (CLLIB)
 #include <Types.h>

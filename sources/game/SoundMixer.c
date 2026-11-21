@@ -1,5 +1,5 @@
 /* SoundMixer.c -- software sound mixer on a Sound Manager double-buffered channel, the 8-channel version (provisional name). Notes: Research/notes/classic-SoundMixer.md */
-// COMPILER: CW10
+// COMPILER: CW11
 // COMPILE: -opt l4,schedule604
 // COMPILE-WHY: separately built library part (UI 2.1 headers, 604 scheduling): Research/classic/library-match.md (CLLIB)
 #include <Types.h>
