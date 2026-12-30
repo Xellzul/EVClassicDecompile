@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """mwlink68k3.py -- run the CW Pro 3 CD's own IDE 68K linker plugin ("MacOS 68K Linker", vers 2.1, PEF/PPC;
-toolchain/mwcppc/compilers/Pro30mac/MacOS_68K_Linker.data/.rsrc, unmodified) under Unicorn.
+unmodified) under Unicorn.
 
     python -I buildkit/tools/machost/mwlink68k3.py <plugin base> <workdir> <spec.json>
 
@@ -16,7 +16,7 @@ A compiled source is given to the plugin as stored object data (the MWOB member 
 a library (Finder type 'MPLF') is opened by the plugin itself.  The plugin loads every source's object first and
 the libraries after them, so a library's data follows all the sources' whatever group it sits in.
 
-What the plugin reads, measured (scratch/LNK68X/b):
+What the plugin reads, measured:
 - ctx: +0 request (-2 init, 0 link, -1 term), +4 API version 8, +0x10 project FSSpec, +0x56 output directory
   FSSpec, +0x9c 'CWIE', +0xa0 'Link', +0xa4 number of project files, +0x104 / +0x266 callback tables.
 - table 0x104: +0 GetFileInfo(ctx, file 0.., checkLocation, CWProjectFileInfo*), +0x10 GetSegmentInfo(ctx,
@@ -132,9 +132,6 @@ class IdeLink(ML.LinkEmu):
             raise RuntimeError("CallUniversalProc: UPP 0x%x" % upp)
         toff, slot = (upp >> 8) & 0xfff, (upp & 0xff) * 4
         fn = getattr(self, "cb_%x_%x" % (toff, slot), None)
-        if fn is None:
-            print("[cb] %x/%x info=%x args=%s lr=%x" % (toff, slot, info, [hex(x) for x in a[:6]],
-                                                        self.uc.reg_read(UC_PPC_REG_LR) - BASE), file=sys.stderr)
         if fn is None:
             raise RuntimeError("callback %x/%x not implemented" % (toff, slot))
         return fn(*a)

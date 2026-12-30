@@ -1,152 +1,121 @@
-# The build's configuration (buildkit/tools/link.py, link68.py, cwppc.py, cw68k.py): Escape Velocity 1.0.5
-# (1997-05-06). Paths are relative to the repository root (the build root, buildlib/work.py).
+# What the build is: the tools and their settings, the link plan, the originals. The tables are 1.0.5's; what another version
+# has of its own is in [version.N.*]. Paths are the repository's; toolchain/ and game/ come from the downloads
+# (unpack/layout.tsv).
 
 [target]
-# the pins: the three parts exactly as EV_Installer_1.0.5.bin holds them
+number = "105"      # what EV_VER is in the sources
+macro = "EV_VER"
+module = "EV"       # what the linkers call the program
 data_fork = "game/Escape Velocity 1.0.5 Ä/Escape Velocity"
 data_fork_sha256 = "1244ffe2175d5f745cc0d83622858f2918d87f95ced0f9ee4abca5b6c713e6a0"
 resource_fork = "game/Escape Velocity 1.0.5 Ä/.rsrc/Escape Velocity"
 resource_fork_sha256 = "1b8c35af22b4b5ce482cd82f937bb0ac801498f0d2436f252c9b4fd382128080"
-finder_info = "game/Escape Velocity 1.0.5 Ä/.finf/Escape Velocity"
 finder_info_sha256 = "fb8ff5fe0c67ba2a67fa3667d5e8daf4eb7e3d0dedbde384dc375e2811a9c655"
 
-[ppc]
-code_base = 0x10000000
+[app]
+# What the authors set in the project, in ResEdit and in the Finder: no source says it (tools/forkbuild.py).
+type = "APPL"
+creator = "Mërc"
+finder_flags = 0x2100       # 0x2000 its icons are in BNDL, 0x0100 the Finder has seen it
+icon_place = [4, 144]       # down and across in its window; [0, 0]: not placed
+size_flags = 0x5880         # 0x4000 told of suspend and resume, 0x1000 runs in the background, 0x0800 activates its own windows, 0x0080 32 bit clean
+# SIZE: ID, preferred and least memory. -1 is the project's, 0 and 1 are what Get Info was told
+memory = [[-1, "8300K", "6500K"]]
 
-[source]
-roots = ["sources"]
+[ldef]
+# The list definition for 68k: a THINK C project of its own, as the header of the resource and its code say (ldef.py); it
+# stayed the same in every version of both games. The headers are Universal ones, newer than THINK C 6.0.1's own
+source = "sources/ldef/EVLDEF.c"
+compiler = "toolchain/thinkc601/THINK C.rsrc"
+headers = "toolchain/oldcw/cw7gold/CIncludes"
+prefix = "#pragma options(honor_register, !assign_registers)"
+type = "LDEF"
+id = 128
+name = "EV LDEF"
+attributes = 0x20           # purgeable
 
-[build]
-# CW Gold MWCPPC 1.6/1.7 (CW10/CW11: indistinguishable on EV's game code, no single-precision
-# stores); CW11 because it already runs here.
-compiler = "CW11"
-default_flags = "-opt off,peephole -enum min -sym on -Cpp_exceptions off"
-# System headers: the CW11 Gold CD's MW ANSI Headers + Universal Headers 2.1.4, used by tools/mpwhost
-# instead of the compiler's MPW CIncludes (EV's tolower is MW ANSI ctype).
-includes = [
-  "sources/include",
+[resources]
+# The places of resources/N.txt that are another author's file, taken as published: the blitters SAT loads, and Infinity
+# Windoid's WDEF for 68k, whose type and name the game's authors changed (no code of the game asks for a WDEx)
+sat = { file = "toolchain/sat238/SAT blitters.rsrc" }
+windoid = { file = "toolchain/windoid30/Infinify Windoid_68K.rsrc", type = "WDEx", name = "Infinity Windoid 3.0", attributes = 0 }
+
+[headers]
+# the system's headers, folder by folder in the order of the search
+cw11 = [        # Universal Interfaces 2.1.4, Metrowerks' ANSI C
   "toolchain/oldcw/cw11gold/MacOS Support/Headers/ANSI Headers",
   "toolchain/oldcw/cw11gold/MacOS Support/Headers/Universal Headers",
-  # Icons.h only (UI 2.1, from the same CD's MPW CIncludes): the staged Universal Headers lack it,
-  # so <ToolUtils.h> could not be included
-  "toolchain/oldcw/cw11gold/MacOS Support/Headers/Overlay",
+  "sources/include/cw8",
 ]
-# the 1.x MPW tool takes its system headers from these includes, not its CIncludes
-mpw_system_includes = true
+ui21 = [        # the same behind OSUtils.h of Universal Interfaces 2.1.1, whose trap numbers are short
+  "toolchain/oldcw/overlay-ui21",
+  "toolchain/oldcw/cw11gold/MacOS Support/Headers/ANSI Headers",
+  "toolchain/oldcw/cw11gold/MacOS Support/Headers/Universal Headers",
+  "sources/include/cw8",
+]
+# a compiler's own; cw8 gives the headers that got another name later
+cw7 = ["toolchain/oldcw/cw7gold/CIncludes", "sources/include/cw8"]
 
-# Per-part PPC system headers for the library parts (tools/cwppc.py): the game set with Universal Interfaces 2.1.1
-# OSUtils.h first (its trap numbers are `short`; 2.1.3+ made them UInt16, which changes the argument constants).
-[build.parts.RegTool]
-includes = ["toolchain/oldcw/overlay-ui21", "toolchain/oldcw/cw11gold/MacOS Support/Headers/ANSI Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Universal Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Overlay"]
-[build.parts.MoreFilesExtras]
-includes = ["toolchain/oldcw/overlay-ui21", "toolchain/oldcw/cw11gold/MacOS Support/Headers/ANSI Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Universal Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Overlay"]
-[build.parts.Search]
-includes = ["toolchain/oldcw/overlay-ui21", "toolchain/oldcw/cw11gold/MacOS Support/Headers/ANSI Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Universal Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Overlay"]
-[build.parts.SoundMixer]
-includes = ["toolchain/oldcw/overlay-ui21", "toolchain/oldcw/cw11gold/MacOS Support/Headers/ANSI Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Universal Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Overlay"]
+[panels]
+# the settings of the authors' project that the IDE's linker asks for: 2 smart code, 3 68020, 5 and 6 the optimiser, 8 near
+# strings, 9 far strings, 10 A6 frames, 16 far data, 20 mac68k alignment
+"68K CodeGen" = "00 05 01 01 00 01 01 00 01 00 01 00 00 00 00 00 01 00 00 00 01 00"
+"68K Linker" = "00 07 00 00 00 00 00 00 01 00 01 00 00 00"     # 10 a link map
 
-[build.compilers]
-# the 1996-1997 MPW tools under tools/mpwhost: MWCPPC 1.3 (CW Gold 7: MonitorTool, QCAPI), 1.7 (CW Gold 11: the game
-# code, RegTool, MoreFilesExtras, Search, SoundMixer and the link). A file's `// COMPILER:` picks one.
-CW7 = "mpw:toolchain/oldcw/cw7gold"
-CW11 = "mpw:toolchain/oldcw/cw11gold"
+[ppc]
+# CodeWarrior 11 Gold: MWCPPC 1.7
+compiler = "toolchain/oldcw/cw11gold/MWCPPC"
+flags = "-opt off,peephole -enum min -sym on -Cpp_exceptions off"
+headers = "cw11"
+
+[ppc.compilers]
+CW7 = { compiler = "toolchain/oldcw/cw7gold/MWCPPC", headers = "cw7", flags = "" }
+CW11 = { compiler = "toolchain/oldcw/cw11gold/MWCPPC", headers = "ui21", flags = "-Cpp_exceptions off" }
+
+[m68k]
+compiler = "toolchain/oldcw/cw11gold/MWC68K"
+flags = "-mbg off -Cpp_exceptions off -intsize 2 -dsize 80 -mc68020 -model codesmart -model farData -model nearstrings -opt all -sym on"
+headers = "cw11"
+
+[m68k.parts]
+MonitorTool = { compiler = "toolchain/oldcw/cw7gold/MWC68K", headers = "cw7", flags = "-noa6 -intsize 2 -mc68020 -model codesmart -opt size" }
+RegTool = { compiler = "toolchain/oldcw/cw11gold/MWC68K", headers = "ui21", flags = "-mbg off -Cpp_exceptions off -noa6 -intsize 2 -mc68020 -opt size" }
+MoreFilesExtras = { compiler = "toolchain/oldcw/cw11gold/MWC68K", headers = "ui21", flags = "-mbg off -Cpp_exceptions off -noa6 -intsize 2 -mc68020 -opt size" }
+Search = { compiler = "toolchain/oldcw/cw11gold/MWC68K", headers = "ui21", flags = "-mbg off -Cpp_exceptions off -noa6 -intsize 2 -mc68020 -opt size" }
+SoundMixer = { compiler = "toolchain/oldcw/cw11gold/MWC68K", headers = "ui21", flags = "-mbg off -Cpp_exceptions off -noa6 -intsize 2 -mc68020 -model codesmart -opt all" }
+QCAPI = { compiler = "toolchain/oldcw/cw11gold/MWC68K", headers = "ui21", flags = "-mbg off -Cpp_exceptions off -noa6 -intsize 2 -model far -opt size" }
 
 [link]
-# tools/link.py: EV 1.0.5's PPC data fork.
-# The linker is the period one, MWLinkPPC 1.7 (CW11 Gold's MPW tool, "CodeWarrior MPW:MPW:Tools:MWLinkPPC"),
-# under tools/mpwhost/mwlink68k.py. It leaves a weak library's import symbols class 0x02 as the target has
-# them; MWLinkPPC 2.3.2 (EVO's stand-in) marks them 0x82: 4 loader bytes, otherwise identical output.
-linker = "toolchain/oldcw/cw11gold/MWLinkPPC.data"
+# the PowerPC program: MWLinkPPC 1.7
+linker = "toolchain/oldcw/cw11gold/MWLinkPPC"
 stacksize = 100
 fragname = "Escape Velocity.fat"
-# Written at offset 16 of the PEF after the link (1997-05-06 13:49:43).
-stamp = 0xAF94E777
-# From the "CW11 Gold Tools" CD image ("Metrowerks CodeWarrior:MacOS Support:Libraries:MacOS Common:"):
-# InterfaceLib sha256 7eba50fa..., MathLib 0ec0b41a..., SpeechLib ef30792c... (data forks).
+order = [
+  "AI", "Bar", "Buttons", "Communications", "Escape Velocity", "Files", "Globals", "Handlers", "Player", "Map", "Interface", "Intro",
+  "Main Screen", "Missions", "Setup", "Status", "TrigTable", "Util", "MacFiles",
+  "MonitorTool", "RegTool", "MoreFilesExtras", "Search", "lib:runtime", "lib:ansi", "SoundMixer", "QCAPI", "lib:sat",
+]
+lib_runtime = "toolchain/classic-link/cw11/MWCRuntime.Lib"
+lib_ansi = "toolchain/classic-link/cw11/ANSI C.PPC.Lib"
+lib_sat = "toolchain/sat238/SAT(PPC).lib"
 stub_dir = "toolchain/classic-link/cw11"
 stub_libs = ["InterfaceLib", "MathLib", "SpeechLib"]
 weak_libs = ["SpeechLib"]
-# Prebuilt libraries, each linked where the target has its first function (link order = address order).
-# MWCRuntime.Lib (sha256 6460c309...): the same CD, ":MacOS Support:Libraries:Runtime:Runtime PPC:".
-# ANSI C.PPC.Lib (05aa9a3a...): the same CD, ":(Obsolete ANSI Libraries):INTO MacOS Support:INTO Libraries:ANSI PPC:".
-# SAT(PPC).lib (e3f66498...): Sprite Animation Toolkit 2.3.8, sprite-anim-toolkit-238.hqx, "SAT CW Lib f".
-libs = [
-  { at = 0x1006D16C, file = "toolchain/classic-link/cw11/MWCRuntime.Lib" },
-  { at = 0x1006D2A0, file = "toolchain/classic-link/cw11/ANSI C.PPC.Lib" },
-  { at = 0x1006ED48, file = "toolchain/sat238/SAT(PPC).lib" },
-]
-
-[m68k]
-# EV 1.0.5's 68k half (CODE 1-9). "mpw68:<dir>" = that CodeWarrior CD's MPW tool <dir>/MWC68K (run by
-# tools/mpwhost/cwemu.py), with [build]'s header set. CW11 Gold MWC68K 1.7, the PPC half's CD (1.6 and 1.8 lose
-# LoadAdvice's `muls.l`): 68020 code, 2-byte int, 80-bit double, code model "smart" (jsr d16(pc) to a function defined
-# above in the file, else 32-bit), far data, near strings, no MacsBug names, a6 frames, and the tool's default
-# optimisations (CSE + peephole, speed), unlike the PPC half's `-opt off,peephole`. `-sym on` as on PPC: it turns
-# DoMainScreen's switch into compares.
-compiler = "mpw68:toolchain/oldcw/cw11gold"
-default_flags = "-mbg off -Cpp_exceptions off -intsize 2 -dsize 80 -mc68020 -model codesmart -model farData -model nearstrings -opt all -sym on"
-
-# The Mac Libraries segment (CODE 12): each statically linked library is its own 68k build, as on PPC and as in
-# EV Override's 68k parts: compiler ("mpw68:<dir>" = that CD's MPW MWC68K), flags (the whole set; default_flags does
-# not apply), includes (the system header set). All parts are frameless (-noa6, with -Cpp_exceptions off from CW8 on).
-# MonitorTool: CW7, 68020, smart code, -opt size, MacsBug names kept. RegTool, MoreFilesExtras, Search, SoundMixer,
-# QCAPI: CW11 (the game's compiler; CW10, which built them in 1997, gives the same bytes), with the game's header set
-# behind CW7's OSUtils.h (UI 2.1.1: `short` trap numbers; 2.1.3's UInt16 changes GetCallUPPTrap's and
-# IsMacTrapAvailable's constants). RegTool group: 68020, near code, -opt size; SoundMixer: 68020, smart code, speed,
-# its two mixers assembly on 68k; QCAPI: 68000, far code, -opt size.
-[m68k.parts.MonitorTool]
-compiler = "mpw68:toolchain/oldcw/cw7gold"
-flags = ["-noa6", "-intsize", "2", "-mc68020", "-model", "codesmart", "-opt", "size"]
-includes = ["toolchain/oldcw/cw7gold/CIncludes", "sources/include/cw8"]
-
-[m68k.parts.RegTool]
-compiler = "mpw68:toolchain/oldcw/cw11gold"
-flags = ["-mbg", "off", "-Cpp_exceptions", "off", "-noa6", "-intsize", "2", "-mc68020", "-opt", "size"]
-includes = ["toolchain/oldcw/overlay-ui21", "toolchain/oldcw/cw11gold/MacOS Support/Headers/ANSI Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Universal Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Overlay"]
-
-[m68k.parts.MoreFilesExtras]
-compiler = "mpw68:toolchain/oldcw/cw11gold"
-flags = ["-mbg", "off", "-Cpp_exceptions", "off", "-noa6", "-intsize", "2", "-mc68020", "-opt", "size"]
-includes = ["toolchain/oldcw/overlay-ui21", "toolchain/oldcw/cw11gold/MacOS Support/Headers/ANSI Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Universal Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Overlay"]
-
-[m68k.parts.Search]
-compiler = "mpw68:toolchain/oldcw/cw11gold"
-flags = ["-mbg", "off", "-Cpp_exceptions", "off", "-noa6", "-intsize", "2", "-mc68020", "-opt", "size"]
-includes = ["toolchain/oldcw/overlay-ui21", "toolchain/oldcw/cw11gold/MacOS Support/Headers/ANSI Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Universal Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Overlay"]
-
-[m68k.parts.SoundMixer]
-compiler = "mpw68:toolchain/oldcw/cw11gold"
-flags = ["-mbg", "off", "-Cpp_exceptions", "off", "-noa6", "-intsize", "2", "-mc68020", "-model", "codesmart", "-opt", "all"]
-includes = ["toolchain/oldcw/overlay-ui21", "toolchain/oldcw/cw11gold/MacOS Support/Headers/ANSI Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Universal Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Overlay"]
-
-[m68k.parts.QCAPI]
-compiler = "mpw68:toolchain/oldcw/cw11gold"
-flags = ["-mbg", "off", "-Cpp_exceptions", "off", "-noa6", "-intsize", "2", "-model", "far", "-opt", "size"]
-includes = ["toolchain/oldcw/overlay-ui21", "toolchain/oldcw/cw11gold/MacOS Support/Headers/ANSI Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Universal Headers", "toolchain/oldcw/cw11gold/MacOS Support/Headers/Overlay"]
+# put in after the link, [offset, bytes]: the date of the original's
+unwritten = [[0x10, "AF94E777"]]
 
 [link68]
-# tools/link68.py: EV 1.0.5's 68k CODE/DATA and resource fork. Compilers and flags per file are [m68k] and its parts;
-# this table is the link only. The linker: the CW11 Gold CD's IDE plugin "MacOS 68K Linker" (the period one;
-# tools/machost/mwlink68k17.py). (EV Override's linker, the CW Pro 3 CD's plugin, pads every string to even: below
-# A5 +168; excluded.)
+# the 68k program: the IDE's plugin, MacOS 68K Linker
 linker = "toolchain/oldcw/cw11gold/plugins/MacOS_68K_Linker"
-# The CD's "Basic Toolbox 68k" stationery project's resource fork (":(Project Stationery):MacOS:C/C++:Basic
-# Toolbox 68k:Basic Toolbox 68k.µ", extracted with machfs) gives the four panels in IDE 1.7's layout; ide17_panels
-# replaces a panel whole. "68K CodeGen" version 5 (byte map as Pro 3's version 6): 2 smart code, 3 68020, 5
-# peephole, 6 CSE, 9 far strings off, 10 A6 frames, 11 4-byte ints off, 12 8-byte doubles off, 16 far data.
-ide17_stationery = "toolchain/classic-link/cw11-ide/BasicToolbox68k.rsrc"
-ide17_panels = { "68K CodeGen" = "0005 01 01 00 01 01 00 01 00 01 00 00 00 0000 01 00 00 00 01 00", "68K Linker" = "0007 00 00 00 00 00 00 01 00 01 00 00 00" }
-# Prebuilt libraries. No startup library: CODE 1 +0x4..+0x586 (__Startup__ ... __InitCode__) is the linker's own
-# `__RuntimeModule__`.
+host = "mwlink68k17.py"
+stationery = "toolchain/classic-link/cw11-ide/BasicToolbox68k.rsrc"      # a project of the disc's: the other panels
 lib_sat = "toolchain/sat238/SAT(68k).lib"
 lib_macos = "toolchain/classic-link/cw11/MacOS.lib"
 lib_math = "toolchain/classic-link/cw11/MathLib68K (2i).Lib"
 lib_ansi = "toolchain/classic-link/cw11/ANSI (2i) C.68K.Lib"
-# The project: groups in order = segment ids 1..13 (the target's CODE names; files per group in the target's code
-# order). `__segtable__` in the target's DATA 0 has slot 10 = $C and slot 11 = 1, as EVO's: group 10 holds a member
-# nothing is pulled from, group 11 nothing linkable. ide_libraries: members that are library files of the project
-# (the separately built parts), not sources compiled in it.
-ide_segments = [
+# The groups of the project are the segments, 1 to 13. The linker takes the compiled units first and all libraries after them,
+# so a unit that was a library of the project is in `libraries`. Seg10 holds one nothing is taken from, Seg11 nothing.
+segments = [
   ["Gameplay", ["AI", "Escape Velocity", "Globals", "Handlers", "Player", "Status", "TrigTable", "Util", "Missions"]],
   ["Bar", ["Bar"]],
   ["Comm", ["Communications"]],
@@ -161,4 +130,155 @@ ide_segments = [
   ["Mac Libraries", ["lib:sat", "MonitorTool", "lib:macos", "SoundMixer", "MacFiles", "RegTool", "MoreFilesExtras", "Search", "QCAPI", "lib:math"]],
   ["ANSI Libraries", ["lib:ansi"]],
 ]
-ide_libraries = ["dummy10", "MonitorTool", "SoundMixer", "RegTool", "MoreFilesExtras", "Search", "QCAPI"]
+libraries = ["dummy10", "MonitorTool", "SoundMixer", "RegTool", "MoreFilesExtras", "Search", "QCAPI"]
+
+# 1.0.4 (1996-12-10): CodeWarrior 7 Gold
+[version.104.target]
+data_fork = "game/Escape Velocity 1.0.4/Escape Velocity"
+data_fork_sha256 = "dbc77b708c218e0ff80421c990086761015f09147edbc20e21b4744fd4464fdc"
+resource_fork = "game/Escape Velocity 1.0.4/.rsrc/Escape Velocity"
+resource_fork_sha256 = "d161c954e90a4b31c298a205b879f04a9d2fc704fd75a10e1d156ee35d4f8740"
+finder_info_sha256 = "89a290097c636b716cd17ddb6c7efd6f0797a2bec3248eb3fdaff4663b40cff7"
+
+[version.104.app]
+icon_place = [0, 0]
+
+[version.104.resources]
+windoid = {}            # came with 1.0.5
+
+[version.104.moved]
+# functions that stood elsewhere then: the file now, the file then, the function it stood before
+NagFilter = ["RegTool", "RegTool", "ZoomInWindowAnimation"]
+UpdateTextItem = ["RegTool", "RegTool", "ZoomInWindowAnimation"]
+
+[version.104.ppc]
+compiler = "toolchain/oldcw/cw7gold/MWCPPC"
+flags = "-opt off,peephole -enum min -sym on -align mac68k"
+headers = "cw7"
+
+[version.104.m68k]
+compiler = "toolchain/oldcw/cw7gold/MWC68K"
+flags = "-mbg off -intsize 2 -dsize 80 -mc68020 -model codesmart -model farData -model nearstrings -opt all -sym on -directdestruction"
+headers = "cw7"
+prefix = "MacHeaders68K.h"          # put before each unit of the game
+
+[version.104.link]
+linker = "toolchain/oldcw/cw7gold/MWLinkPPC"
+lib_runtime = "toolchain/classic-link/cw7/MWCRuntime.Lib"
+lib_ansi = "toolchain/classic-link/cw7/ANSI C.PPC.Lib"
+stub_dir = "toolchain/classic-link/cw7"
+# besides the date what this linker leaves as its memory was: the gaps between the parts, a reserved half word
+unwritten = [[0x10, "AED30C41"], [0x7C, "70004265"], [0x59E, "0000"], [0x1308, "6E74657266616365"], [0x77EA4, "6E74657266616365733A436F"]]
+
+[version.104.link68]
+linker = "toolchain/oldcw/cw7gold/MWLink68K"       # of MPW
+segment_attributes = 0x28     # purgeable and protected, the project's for every segment; the linker has its own for CODE 1
+lib_macos = "toolchain/classic-link/cw7/MacOS.lib"
+lib_math = "toolchain/classic-link/cw7/MathLib68K (2i).Lib"
+lib_ansi = "toolchain/classic-link/cw7/ANSI (2i) C.68K.Lib"
+
+# 1.0.3 (1996-10-18)
+[version.103]
+like = "104"
+
+[version.103.target]
+data_fork = "game/Escape Velocity 1.0.3/Escape Velocity"
+data_fork_sha256 = "d458a9853f9ec02be1512b6ab54cc79542c3358c22d21bd9c3869654ea87e118"
+resource_fork = "game/Escape Velocity 1.0.3/.rsrc/Escape Velocity"
+resource_fork_sha256 = "b2e8ab8bade0af9a178b7ba9f3f98fd887d7df91b1feb3250f2687414b447236"
+finder_info_sha256 = "89a290097c636b716cd17ddb6c7efd6f0797a2bec3248eb3fdaff4663b40cff7"
+
+[version.103.link]
+unwritten = [[0x10, "AE8DA5D7"], [0x7C, "312E3362"], [0x59A, "0000"], [0x12FC, "65733A55"], [0x7790C, "6965732E"]]
+
+# 1.0.2 (1996-06-27)
+[version.102]
+like = "104"
+
+[version.102.target]
+data_fork = "game/Escape Velocity 1.0.2/Escape Velocity"
+data_fork_sha256 = "e39ca8179098c45804e104cf9ed4773548d37a0debc8f1e22fed7840a7d5dfab"
+resource_fork = "game/Escape Velocity 1.0.2/.rsrc/Escape Velocity"
+resource_fork_sha256 = "fb0a80b73fe3f2b96b70ec5654f5d3747012a2551fbdb1d01dcb9395c0e6979c"
+finder_info_sha256 = "89a290097c636b716cd17ddb6c7efd6f0797a2bec3248eb3fdaff4663b40cff7"
+
+[version.102.resources]
+sat = { file = "toolchain/sat23b4/SAT blitters.rsrc" }
+
+[version.102.ppc]
+flags = "-opt global,noschedule,peephole -enum min -align mac68k"
+
+[version.102.ppc.parts]
+RegTool = { id = "CW7", flags = "-opt l4,schedule604,size -align mac68k" }
+SoundMixer = { id = "CW7", flags = "-opt l4,schedule604 -align mac68k" }
+
+[version.102.m68k.parts]
+RegTool = { compiler = "toolchain/oldcw/cw7gold/MWC68K", headers = "cw7", flags = "-mbg off -noa6 -intsize 2 -mc68020 -opt size" }
+SoundMixer = { compiler = "toolchain/oldcw/cw7gold/MWC68K", headers = "cw7", flags = "-mbg off -noa6 -intsize 2 -mc68020 -model codesmart -opt all" }
+
+[version.102.link]
+order = [
+  "AI", "Bar", "Buttons", "Communications", "Escape Velocity", "Files", "Globals", "Handlers", "Player", "Map", "Interface", "Intro",
+  "Main Screen", "Missions", "Setup", "Status", "TrigTable", "Util",
+  "MacFiles", "RegTool", "MonitorTool", "lib:runtime", "lib:sat", "lib:ansi", "SoundMixer",
+]
+lib_sat = "toolchain/sat23b4/SAT(PPC).lib"
+unwritten = [[0x10, "ADF8243E"], [0x7C, "00550000"], [0x546, "00B8"], [0x11A4, "162845750000000000040000"], [0x731C8, "FFFF418201D88124"]]
+
+[version.102.link68]
+lib_sat = "toolchain/sat23b4/SAT.lib.rsrc"         # before CodeWarrior 6 a library was resources
+segments = [
+  ["Gameplay", ["AI", "Escape Velocity", "Globals", "Handlers", "Player", "Status", "TrigTable", "Util", "Missions"]],
+  ["Bar", ["Bar"]],
+  ["Comm", ["Communications"]],
+  ["Main Screen", ["Main Screen"]],
+  ["Interface", ["Interface", "Buttons"]],
+  ["Map", ["Map"]],
+  ["Intro", ["Intro"]],
+  ["Init", ["Setup"]],
+  ["Files", ["Files"]],
+  ["Seg10", ["dummy10"]],
+  ["Seg11", []],
+  ["Mac Libraries", ["MonitorTool", "lib:macos", "SoundMixer", "MacFiles", "RegTool", "lib:math", "lib:sat"]],
+  ["ANSI Libraries", ["lib:ansi"]],
+]
+
+# 1.0.1 (1996-05-29)
+[version.101]
+like = "102"
+
+[version.101.target]
+data_fork = "game/Escape Velocity 1.0.1/Escape Velocity"
+data_fork_sha256 = "04c1f241542e8b69c289b88d389fc0bd48e68df2a247a2c0ba40e12369518c51"
+resource_fork = "game/Escape Velocity 1.0.1/.rsrc/Escape Velocity"
+resource_fork_sha256 = "8b080bdc88d107cde850b83483bae2306682209b40c9c429893cfa8a208bc394"
+finder_info_sha256 = "89a290097c636b716cd17ddb6c7efd6f0797a2bec3248eb3fdaff4663b40cff7"
+
+[version.101.app]
+memory = [[-1, "6000K", "6000K"], [1, "7000K", "6000K"], [0, "7000K", "6000K"]]
+
+[version.101.ppc]
+flags = "-opt off,peephole -enum min -align mac68k"
+
+[version.101.link]
+unwritten = [[0x10, "ADD0D764"], [0x7C, "4182FEE8"], [0x552, "00B8"], [0x11DC, "00000000"], [0x72C68, "7C7D1B7883C20000"]]
+
+# 1.0.0 (1996-05-05)
+[version.100]
+like = "101"
+
+[version.100.target]
+data_fork = "game/Escape Velocity 1.0.0/Escape Velocity"
+data_fork_sha256 = "ac2fd0c99881ac4bd58e831bea5e0f4d2d5324984175dd36346afad7b9cb98f9"
+resource_fork = "game/Escape Velocity 1.0.0/.rsrc/Escape Velocity"
+resource_fork_sha256 = "8c44e76c29d7eb7a7f8235507566feef6f865b81de755c319e028eebc5d4ac1c"
+finder_info_sha256 = "89a290097c636b716cd17ddb6c7efd6f0797a2bec3248eb3fdaff4663b40cff7"
+
+[version.100.app]
+memory = [[-1, "5800K", "5800K"], [1, "7000K", "5800K"], [0, "7000K", "5800K"]]
+
+[version.100.m68k]
+flags = "-mbg on -intsize 2 -dsize 80 -mc68020 -model codesmart -model farData -model nearstrings -opt all -sym on -directdestruction"
+
+[version.100.link]
+unwritten = [[0x10, "ADB146CD"], [0x7C, "65645F5F"], [0x54A, "00B8"], [0x11B8, "63657074696F6E5F"], [0x6C608, "74726F795F6C6F63"]]

@@ -2,7 +2,7 @@
 ...) are 68k code the PPC tool calls through CallUniversalProc.  They run on Unicorn's m68k; the SANE traps
 (FP68K, DecStr68K) are modelled by machost/sane.py through the same code the Pro 3 plugin host uses
 (mwppc3.Host3: call68k, sane_trap).  The 68k CPU sees the PPC emulator's memory page by page, copied in on first
-touch and copied back when the call returns.  Lane EV68CC (EscapeVelocityClassic)."""
+touch and copied back when the call returns."""
 import struct
 import unicorn as U
 from unicorn import m68k_const as MC

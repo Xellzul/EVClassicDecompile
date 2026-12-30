@@ -1,6 +1,6 @@
 # Escape Velocity
 
-Byte-matching decompilation of **Escape Velocity 1.0.5f** for PowerPC Mac
+Byte-matching decompilation of **Escape Velocity** versions 1.0.0, 1.0.1, 1.0.2, 1.0.3, 1.0.4, 1.0.5 for PowerPC Mac
 
 You need:
  - Provide files from **input-files/README.md**
@@ -12,12 +12,17 @@ Prepare build environment:
 Run build:
  - `docker run --rm --platform linux/amd64 -v "$PWD":/repo evc-buildkit`
 
-Outputs file to: buildkit/out/
+# Code:
 
-Verify the image (every tool, library, header and game file by size and SHA-256):
+Version swtich:
 
-`docker run --rm --platform linux/amd64 -v "$PWD":/repo evc-buildkit python3 /repo/buildkit/build.py check`
+| `EV_VER` | release |
+|---|---|
+| 100 | 1.0.0 (5 May 1996) |
+| 101 | 1.0.1 (29 May 1996) |
+| 102 | 1.0.2 (27 June 1996) |
+| 103 | 1.0.3 (18 October 1996) |
+| 104 | 1.0.4 (10 December 1996) |
+| 105 | 1.0.5 (6 May 1997) |
 
-Options for `build.py`:
- - `--config FILE` - use another build.ini (default: buildkit/build.ini)
- - `--keep` - keep the build root (/var/tmp/evc-kit/classic) to look at the objects and link maps
+Possbile mistakes of the original are kept and marked `/* BUG: what goes wrong */`.

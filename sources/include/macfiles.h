@@ -1,4 +1,3 @@
-/* macfiles.h -- Mac file helpers. Notes: Research/notes/classic-headers.md */
 #ifndef MACFILES_H
 #define MACFILES_H
 

@@ -1,0 +1,35 @@
+# Escape Velocity 1.0.3: the resources of its program in the file's order, and where each comes from (tools/forkbuild.py)
+copy   PICT 8300 129-130 134-138 132 900
+copy   DITL 2000 1001 129 1004-1005 1002 1000 3000-3001 4001 3002-3003 1006-1008 8011 1009-1018 130 3100 4002 4005 900-901
+copy   DLOG 2000 1001 129-130 1004-1005 1002 1000 3000-3001 4000-4001 3002 1006 3003 1007-1008 8011 1009-1018 3100 4002 4005 900
+copy   icl8 128-132 134-135
+copy   ICN# 128-132 134-135
+copy   icl4 128-132 134-135
+copy   ics# 128-132 134-135
+copy   ics8 128-132 134-135
+copy   ics4 128-132 134-135
+copy   BNDL 128
+copy   Mërc 0
+copy   FREF 128-134
+copy   vers 2 1
+copy   sfnt 9295
+copy   FOND 2020
+copy   MENU 128-129 1000
+copy   STR# 2001 20001 25000 20002 30000 128 136-137 20003 129 900
+ldef   LDEF 128
+copy   hfdr -5696
+copy   ëbug 128
+copy   CURS 128
+copy   clut 1000
+copy   MBAR 128
+sat    MBlt 8
+sat    PMBl 8
+sat    PRBl 8
+sat    RBlt 8
+copy   ALRT 901
+copy   TEXT 900-901
+copy   styl 900-901
+link68 CODE 1-9 12-13 0
+link68 DATA 0
+app    SIZE -1
+link   cfrg 0

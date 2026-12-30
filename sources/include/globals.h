@@ -1,4 +1,4 @@
-/* globals.h -- the record tables and the most-used globals. Notes: Research/notes/classic-headers.md */
+/* the record tables and the most-used globals */
 #ifndef GLOBALS_H
 #define GLOBALS_H
 
@@ -9,7 +9,6 @@
 extern ShipObj *shipData;
 extern OopsRecord *disasterData;
 extern SpobRecord *stellarData;
-extern ShipObj *dialogShip;
 extern SpobRecord *currentSpob;
 extern ShipRec *gShipTypes;
 extern SystRecord *gSystems;
@@ -22,6 +21,9 @@ extern OutfRecord *gOutfits;
 extern JunkRecord *junkData;
 extern DudeRecord *dudeData;
 extern NebuRecord *nebulaData;
+#if EV_VER <= 101
+extern WormholeRecord *wormholeData;
+#endif
 extern StarSlot *starData;
 extern BeamRecord *beamData;
 extern AsteroidObj *asteroidData;

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """mwlink68k17.py -- run the CW11 Gold CD's IDE 68K linker plugin ("MacOS 68K Linker", PEF/PPC built 1996-12-27;
-toolchain/oldcw/cw11gold/plugins/MacOS_68K_Linker.data/.rsrc, unmodified) under Unicorn.  EV 1.0.5's linker.
+unmodified) under Unicorn.  The linker of EV 1.0.3 to 1.0.5 and EV Override 1.0.0.
 
     python -I buildkit/tools/machost/mwlink68k17.py <plugin base> <workdir> <spec.json>
 
 The same job and the same spec.json as mwlink68k3.py (the CW Pro 3 plugin, EVO's linker), whose host this file
 subclasses: only the plugin interface differs, IDE 1.7's against IDE 2.1's.
 
-What the 1.7 plugin reads:
+What the 1.7 plugin reads, measured (a read hook on the context, the callbacks' procInfo
+and arguments, and the callers of the callback wrappers in the plugin's code):
 - ctx: +0 request (long: -2 init, 0 link, -1 term), +0x10 project FSSpec, +0x56 number of project files (long),
   +0x2de the one callback table.  It writes the output beside the project file.
 - callbacks (table offset: arguments): +4 GetNamedPreferences(ctx, Pascal name, Handle*), +8 GetFileInfo(ctx,

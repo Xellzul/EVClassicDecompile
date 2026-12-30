@@ -1,4 +1,3 @@
-/* util.h -- utilities. Notes: Research/notes/classic-headers.md */
 #ifndef UTIL_H
 #define UTIL_H
 
@@ -6,19 +5,29 @@
 
 extern CTabHandle gameClut;
 
+#define kSystemServices 3
+
+#define kHudDimGreen        0x9900
+#define kHudDimmerGreen     0x6666
+#define kServiceTrade       0
+#define kServiceOutfitter   1
+#define kServiceShipyard    2
+
 short KeyCheck(short key);
-void NewDialogHook(DialogPtr dlg, WindowPtr parent);
-void CenterWindow(DialogPtr dlg);
+void CenterWindow(DialogPtr dlg, WindowPtr parent);
+#if EV_VER > 100
+void KeepDialogOffStatusBar(DialogPtr dlg);
+#endif
 void Accel(short angle, long double dist, FloatPoint *pt);
 void AdjustedAccel(short angle, long double accel, FloatPoint *vel, long double maxSpeed);
-long double FloatAbs(long double x);
+long double LongDoubleAbs(long double x);
 short CalcInterceptAngle(FloatPoint from, FloatPoint to);
 void SpeedLimit(FloatPoint *p, long double limit);
-long double XYFloatSquaredDist(FloatPoint *a, FloatPoint *b);
+long double XYDoubleSquaredDist(FloatPoint *a, FloatPoint *b);
 short FindNextShipInSystem(short cur, short syst);
 void DrawCenteredText(StringPtr s, short left, short right, short y);
-short GetSpriteXSize(FacePtr face);
-short GetSpriteYSize(FacePtr face);
+short GetFaceXSize(FacePtr face);
+short GetFaceYSize(FacePtr face);
 short TotalCargo(ShipObj *ship);
 short ShipTotalHolds(void);
 short FindNearestShipToPlayer(void);
@@ -27,7 +36,7 @@ short FindNearestStellar(ShipObj *ship);
 void ShipStatsToSystemInfo(void);
 void SystemInfoToShipStats(void);
 short ShipFreeMass(void);
-FloatPoint XYShortToFloat(ShortPoint pt);
+FloatPoint XYShortToDouble(ShortPoint pt);
 Boolean IsDisabled(ShipObj *ship);
 Boolean IsDying(ShipObj *ship);
 long ShipShieldCapacity(ShipObj *ship);
@@ -40,12 +49,14 @@ long double ShipMaxSpeed(ShipObj *ship);
 Boolean HasEscapePod(ShipObj *ship);
 Boolean HasAutoEject(ShipObj *ship);
 Boolean HasAfterburner(ShipObj *ship);
-Boolean HasJammer(ShipObj *ship);
+Boolean HasECM(ShipObj *ship);
 Boolean HasCloak(ShipObj *ship);
 Boolean HasDensityScanner(ShipObj *ship);
 Boolean HasIFF(ShipObj *ship);
+#if EV_VER > 101
 short ShipHyperTransitTime(ShipObj *ship);
 long ShipHyperSafeDist(ShipObj *ship);
+#endif
 short CalcLeadAngle(ShipObj *shooter, ShipObj *target, short weapType);
 Boolean HasMaxOfItem(short id);
 void DrawCommaNumber(long n);
@@ -55,15 +66,18 @@ void ColorCodeShip(ShipObj *ship);
 void ColorCodeStellar(SpobRecord *spob);
 void ColorCodeSystem(short syst);
 void CenterPict(PicHandle pic, Rect *r);
-void HideTheCursor(void);
-void CullNameString(StringPtr name);
-short FirstKeyDown(void);
-void SaveKeyAssignments(void);
-void LoadKeyAssignments(void);
+void CheckMouse(void);
+#if EV_VER <= 101
+StringPtr KeyCodeToString(short key);
+#endif
+void CullNameString(char *name);
+short ScanForKeys(void);
+void PopKeyPrefs(void);
+void PushKeyPrefs(void);
 Boolean DupKeyCheck(short key, short slot);
 void IncrementDate(DateTimeRec *date, Boolean unused);
 void IncrementGameTime(void);
-void SlapWithPenalty(short a, short b, short c, short mode);
+void SlapWithPenalty(short syst, short victim, short crime, short mission);
 void RecursivePenaltySlap(short syst, short victim, short crime, long double scale);
 void AutoSetExploration(short start, short limit);
 void RecursiveAutoExplore(short syst, short depth);
@@ -73,11 +87,11 @@ void FadeScreenOut(short speed, RGBColor *color);
 void FadeScreenIn(short speed);
 void InitCluts(void);
 void RestoreOrigClut(void);
-void SetHudColorsJammed(void);
-void SetHudColorsNormal(void);
+void SetCloakedGreens(void);
+void RestoreGreens(void);
 void DoShipCloak(void);
 void DoShipUncloak(void);
-void ReapplyCloakPalette(void);
+void SetCloakedClut(void);
 Boolean SystemTradesGoods(short syst, short type);
 Boolean SystemHasService(short syst, short type);
 short Rand(short range);
@@ -92,13 +106,17 @@ void DrawLegalStatusString(short syst);
 void DrawCombatRatingString(void);
 long PlayerShipTradeInPrice(void);
 Boolean PlayerCanUseAmmoType(short ammoType);
-Boolean PlaySoundDistance(short pan, Ptr snd, short priority, SoundCallback callback, FloatPoint *where, FloatPoint *listener);
+Boolean PlaySoundDistance(short pan, Ptr snd, short priority, SoundCallback callback, FloatPoint *where,
+                          FloatPoint *listener);
 void CheckSpeechMgr(void);
 void SpeakIt(char *text, short wait);
-void HideTheMenuBar(void);
-void ShowTheMenuBar(void);
-void BuildMenuBarGrayRegion(void);
+void HideMenuBar(void);
+void ShowMenuBar(void);
+void InitMenuBarHiding(void);
 Boolean CanBuyFighter(short shipType, short outfit, short bay);
+#if EV_VER <= 100
+Boolean HasMaxFighters(short shipType, Boolean owned);
+#endif
 short TotalFleetHolds(void);
 void DestroyPartialFleetCargo(short ship);
 void QuickKeyCheckHandler(void);
@@ -108,12 +126,19 @@ void SetupPortAvailableShipTypes(SpobRecord *spob);
 void SetupPortAvailableItems(SpobRecord *spob);
 short TotalMissionCargoSpace(void);
 void RefreshSAT(void);
+#if EV_VER <= 101
+#define RepaintGame() SATRun(false)
+#else
+#define RepaintGame() (RefreshSAT(), TwoStepRepaintGameWindow())
+#endif
+#if EV_VER > 101
 void TwoStepRepaintGameWindow(void);
+#endif
 void RefreshSprite(SpritePtr sprite);
 void GraphicsEmergencyBail(void);
 void HideControlStrip(void);
 void RestoreControlStrip(void);
-Boolean OldOsCheck(void);
-void ShowOldOsWarningIfNeeded(void);
+Boolean ModernMemoryManagerIsOn(void);
+void ShowMMMWarningIfNeeded(void);
 
 #endif

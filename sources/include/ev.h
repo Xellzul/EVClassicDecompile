@@ -1,4 +1,4 @@
-/* ev.h -- the prefix header: every project header, in dependency order. Notes: Research/notes/classic-headers.md */
+/* every project header, in the order they need each other */
 #ifndef EV_H
 #define EV_H
 
@@ -6,13 +6,14 @@
 #include <Quickdraw.h>
 #include <Dialogs.h>
 #include <Events.h>
+#include "evver.h"
 #include "gametypes.h"
 #include "shipobj.h"
 #include "evrecords.h"
 #include "globals.h"
 #include "evtypes.h"
 #include "sat.h"
-#include "sound.h"
+#include "soundmixer.h"
 #include "evglobals.h"
 #include "ai.h"
 #include "bar.h"
@@ -28,9 +29,11 @@
 #include "map.h"
 #include "missions.h"
 #include "monitortool.h"
-#include "pending.h"
+#include "morefilesextras.h"
 #include "player.h"
+#include "qcapi.h"
 #include "regtool.h"
+#include "search.h"
 #include "setup.h"
 #include "status.h"
 #include "trigtable.h"

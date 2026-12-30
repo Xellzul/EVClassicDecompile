@@ -1,4 +1,3 @@
-/* setup.h -- startup, arrays, sounds, new game. Notes: Research/notes/classic-headers.md */
 #ifndef SETUP_H
 #define SETUP_H
 
@@ -6,7 +5,7 @@
 
 void SetupToolbox(void);
 void SetupSAT(void);
-void SetupWind(void);
+void SetupSATWind(void);
 void InitArrays(void);
 void InitOffscreen(void);
 void Bye(void);
@@ -16,12 +15,22 @@ void LoadSounds(void);
 void InitObjects(void);
 void ResetPlayer(Boolean newPilot);
 void ResetPlayerRecord(Boolean newPilot);
-void InitStarSprites(void);
+void InitStars(void);
 void RandomizeStars(void);
-pascal void SetupDockSprite(SpritePtr sp);
-pascal void SetupEscortSprite(SpritePtr sp);
+pascal void SetupNavTargetSpriteTasks(SpritePtr sp);
+pascal void SetupWeapTargetSpriteTasks(SpritePtr sp);
+#if EV_VER <= 100
+pascal void SetupShipSpriteTasks(SpritePtr sp);
+pascal void SetupStellarSpriteTasks(SpritePtr sp);
+pascal void SetupShotSpriteTasks(SpritePtr sp);
+pascal void SetupExplodSpriteTasks(SpritePtr sp);
+pascal void SetupAsteroidSpriteTasks(SpritePtr sp);
+pascal void SetupBoxSpriteTasks(SpritePtr sp);
+pascal void SetupStarSpriteTasks(SpritePtr sp);
+pascal void SetupDoubleTimeSpriteTasks(SpritePtr sp);
+#endif
 void CheckSystem(void);
-void BailCheck(void);
+void CheckMemory(void);
 void DefaultPrefs(void);
 void DefaultKeys(void);
 void SetupMonitor(void);

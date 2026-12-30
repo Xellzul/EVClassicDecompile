@@ -1,11 +1,8 @@
-"""Run an MPW CodeWarrior linker (MWLinkPPC / MWLink68K, PEF) under cwemu's Unicorn PPC host, with the Resource
-Manager subset a linker needs to write an application (machost/mwlink68k3.py runs the IDE plugin on LinkEmu too).
+"""The linkers of MPW, MWLink68K and MWLinkPPC, under cwemu.py with the Resource Manager they write the program with.
 
-    python -I buildkit/tools/mpwhost/mwlink68k.py <tool.data> <outdir> -- <tool args...>
+    python -I mwlink68k.py TOOL.data FOLDER -- ARGUMENTS
 
-cwd for the tool is <outdir>.  Mac paths map to host paths as in cwemu.  The output application's resource
-fork is written as a plain fork file `<out>.rsrc` beside an (empty) data fork `<out>`; types/creators are
-recorded in `<out>.finf`."""
+They run in FOLDER. The program's resource fork is written as OUT.rsrc beside its data fork OUT, its type and creator as OUT.finf."""
 import os
 import struct
 import sys
@@ -58,7 +55,6 @@ class ResFile:
             if r.typ not in types:
                 types.append(r.typ)
         names = bytearray()
-        reflists = []
         offs = {}
         for r in self.res:
             offs[id(r)] = len(data)
@@ -166,14 +162,6 @@ class LinkEmu(cwemu.Emu):
         self.reserr = 0
         return 0
 
-    def f_UpdateResFile(self, ref, *a):
-        f = self.rfiles.get(ref & 0xffff)
-        if f:
-            self.sync_handles(f)
-            f.write()
-        self.reserr = 0
-        return 0
-
     def sync_handles(self, f):
         for h, r in self.handles.items():
             if r in f.res:
@@ -238,18 +226,6 @@ class LinkEmu(cwemu.Emu):
             return self.res_handle(r)
         return super().f_GetResource(typ, rid)
 
-    def f_RemoveResource(self, h, *a):
-        r = self.handles.pop(h, None)
-        for f in self.rfiles.values():
-            if r in f.res:
-                f.res.remove(r)
-        self.reserr = 0
-        return 0
-
-    def f_ChangedResource(self, h, *a):
-        self.reserr = 0
-        return 0
-
     def f_WriteResource(self, h, *a):
         r = self.handles.get(h)
         if r:
@@ -278,20 +254,6 @@ class LinkEmu(cwemu.Emu):
     def f_GetResAttrs(self, h, *a):
         r = self.handles.get(h)
         return r.attrs if r else 0
-
-    def f_SetResInfo(self, h, rid, name, *a):
-        r = self.handles.get(h)
-        if r:
-            r.id = ((rid + 0x8000) & 0xffff) - 0x8000
-            if name:
-                r.name = self.pstr(name) or None
-        return 0
-
-    def f_SetResFileAttrs(self, ref, attrs, *a):
-        f = self.rfiles.get(ref & 0xffff)
-        if f:
-            f.attrs = attrs & 0xffff
-        return 0
 
     # ---- Finder info: the linker classifies its inputs by file type
     def finfo(self, p):
@@ -352,46 +314,10 @@ class LinkEmu(cwemu.Emu):
         self.reserr = 0
         return ref
 
-    def f_HOpenRF(self, vol, did, name, perm, refp, *a):
-        p = self.rpath(self.mpd(did, name))
-        if perm & 3 == 1:
-            if not os.path.isfile(p):
-                return u32(-43)
-            f = open(p, "rb")
-        else:
-            f = open(p, "r+b" if os.path.exists(p) else "w+b")
-        self.w16(refp, self.newfd(f))
-        return 0
-
     def f_Count1Resources(self, typ, *a):
         f = self.rfiles.get(self.cur)
         t = struct.pack(">I", typ)
         return sum(1 for r in f.res if r.typ == t) if f else 0
-
-    def f_Get1IndResource(self, typ, idx, *a):
-        f = self.rfiles.get(self.cur)
-        t = struct.pack(">I", typ)
-        rs = [r for r in f.res if r.typ == t] if f else []
-        if 1 <= idx <= len(rs):
-            return self.res_handle(rs[idx - 1])
-        self.reserr = -192
-        return 0
-
-    def f_FSpDelete(self, spec, *a):
-        p = self.spec_path(spec)
-        ok = False
-        for q in (p, p + ".rsrc", p + ".finf"):
-            if os.path.isfile(q):
-                os.remove(q)
-                ok = True
-        return 0 if ok else u32(-43)
-
-    def f_FSpDirCreate(self, spec, script, did, *a):
-        p = self.spec_path(spec)
-        os.makedirs(p, exist_ok=True)
-        if did:
-            self.w32(did, self.dirid(p))
-        return 0
 
     def f_PBWriteSync(self, pb, *a):
         fd = self.r16(pb + 24)

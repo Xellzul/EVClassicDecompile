@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""mwppc3.py -- run the CW Pro 3 Mac compiler plugins (PEF/PPC, API of CW IDE 3.0) under Unicorn.
-usage: mwppc3.py --plugin <base> [--panels name=hex ...] [--cb-verbose] [-i dir]... -o obj src
-<base> + .data/.rsrc are the plugin forks.  Based on the sibling's mwppcemu (Pro 6 plugin API)."""
-import os, struct, sys, time
+"""The compiler plugins of CodeWarrior Pro 3's IDE, PowerPC and 68k, under Unicorn: the part of the IDE.
+
+    python -I mwppc3.py --plugin BASE [--ppc] [--sym] --panel NAME=HEX ... --sysdirs DIR;DIR -i DIR ... -o OBJECT SOURCE
+
+BASE.data and BASE.rsrc are the plugin's two forks; --ppc says that it is the PowerPC one, --sym that debug information is wanted;
+a panel is a page of the project's settings, as the IDE stores it. "x.h" is looked for in the -i folders first, <x.h> in
+--sysdirs alone."""
+import argparse, os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mwppcemu_base as B
 from mwppcemu_base import *
@@ -12,13 +16,13 @@ import sane
 CTX_VERSION = 8
 # callback tables: (table field offset in ctx) -> {slot offset: name}
 SLOTS = {(0x104, 0x30): "GetNamedPreferences", (0x104, 0x6c): "PeekHandle",
-         (0x266, 0x10): "DisplayLines", (0x104, 0x20): "ReportMessage", (0x104, 0x68): "PeekHandle", (0x104, 0xc): "FreeMemHandle", (0x266, 8): "StoreObjectData", (0x104, 4): "FindAndLoadFile", (0x104, 8): "GetFileText"}
+         (0x266, 0x10): "DisplayLines", (0x104, 0x20): "ReportMessage", (0x104, 0x68): "PeekHandle", (0x104, 0xc): "FreeMemHandle", (0x266, 8): "StoreObjectData", (0x104, 4): "FindAndLoadFile"}
 
 
 class Host3(B.Host):
     def __init__(self, base, o, panels):
         self.panels = panels
-        B_init(self, base, o)
+        B.Host.__init__(self, base, o)
 
     def load(self):
         B.Host.load(self)
@@ -41,15 +45,13 @@ class Host3(B.Host):
             block = self.malloc(64)
             self.call(self.init_tv, block)
         for req in (-2, 0, -1):
-            self.request = req
             if req == 0:
                 t, n = self.load_text(self.o.source)
                 self.included.add(self.o.source.lower())
                 self.spec_from_path(self.ctx + 0x10c, self.o.source)
                 self.w32(self.ctx + 0x152, t)
                 self.w32(self.ctx + 0x156, n)
-                if getattr(self.o, 'symmode', False):
-                    self.uc.mem_write(self.ctx + 0x15e, bytes([1]))
+                self.uc.mem_write(self.ctx + 0x15e, bytes([1]))         # debug information
             self.w32(self.ctx, req & 0xffffffff)
             r = self.call(self.main_tv, self.ctx)
             print("[emu] request", req, "->", r, file=sys.stderr)
@@ -167,7 +169,7 @@ class Host3(B.Host):
         h = self.r32(od)
         obj = bytes(self.uc.mem_read(self.r32(h), self.hsize(h)))
         code = self.r32(od + 12)
-        if getattr(self.o, "ppc", False):
+        if self.o.ppc:
             B.write_mwob(self.o.output, self.o.source, obj)
             self.stored = True
             return 0
@@ -185,17 +187,14 @@ class Host3(B.Host):
         nm = name.replace("/", os.sep).replace(":", os.sep) if not (len(name) > 1 and name[1] == ":") else name
         if os.path.isabs(nm):
             return nm if os.path.isfile(nm) else None
-        for d in (self.o.user if full else []) + self.o.sys_dirs:
+        for d in (self.o.user if full else []) + self.o.sysdirs:
             p = B.case_blind(os.path.join(d, nm))
             if os.path.isfile(p):
                 return os.path.normpath(p)
         return None
 
     def cb_FindAndLoadFile(self, ctx, pname, fi, *a):
-        return B.Host.f_CWFindAndLoadFile(self, ctx, pname, fi)
-
-    def cb_GetFileText(self, ctx, spec, ptext, plen, ptype, *a):
-        return B.Host.f_CWGetFileText(self, ctx, spec, ptext, plen, ptype)
+        return self.find_and_load(ctx, pname, fi)
 
     def cb_PeekHandle(self, ctx, mh, pout, *a):
         self.w32(pout, mh)
@@ -465,81 +464,25 @@ class Host3(B.Host):
         return fn(*args)
 
 
-def B_init(self, base, o):
-    self.o = o
-    with open(base + ".data", "rb") as f:
-        self.pef = B.Pef(f.read())
-    with open(base + ".rsrc", "rb") as f:
-        self.rsrc = f.read()
-    self.licensed = []
-    self.uc = B.Uc(B.UC_ARCH_PPC, B.UC_MODE_32 | B.UC_MODE_BIG_ENDIAN)
-    self.uc.mem_map(B.STUB, B.STUB_SIZE)
-    import mmap, ctypes
-    self.mm = mmap.mmap(-1, B.RAM)
-    self.ramaddr = ctypes.addressof(ctypes.c_char.from_buffer(self.mm))
-    self.uc.mem_map_ptr(B.BASE, B.RAM, 7, self.ramaddr)
-    self.errors = self.warnings = 0
-    self.stored = False
-    self.request = 0
-    self.dirs = []
-    self.refs = {}
-    self.included = set()
-    self.heap_top = 0
-    self.free = {}
-    self.sizes = {}
-    self.ticks = 0
-    self.failure = None
-    self.prefix_ptr = None
-    self.load()
-
-
-def main(argv):
-    base = None
-    panels = {}
-    sysdirs = []
-    ppcmode = False
-    symmode = False
-    args = []
-    i = 0
-    while i < len(argv):
-        a = argv[i]
-        if a == "--plugin":
-            base = argv[i + 1]; i += 2
-        elif a == "--panels-from-dump":
-            for line in open(argv[i + 1]):
-                if len(line) > 24 and line[22:24].isalnum() and all(c in "0123456789abcdef" for c in line[22:].strip()) and line[:22].strip():
-                    n, h = line[:22].strip(), bytes.fromhex(line[22:].strip())
-                    h = bytearray(h)
-                    if n not in ("68K Project", "CFM68K"):
-                        h[0], h[1] = h[1], h[0]
-                    if n == "C/C++ Compiler":
-                        h[0x38], h[0x39] = h[0x39], h[0x38]
-                    if n == "68K CodeGen":
-                        h[14], h[15] = h[15], h[14]
-                    panels[n] = bytes(h)
-            i += 2
-        elif a == "--sysdirs":
-            sysdirs = [x for x in argv[i + 1].split(";") if x]; i += 2
-        elif a == "--sym":
-            symmode = True; i += 1
-        elif a == "--ppc":
-            ppcmode = True; i += 1
-        else:
-            args.append(a); i += 1
-    o = Opts(args)
-    o.sys_dirs = sysdirs
-    o.ppc = ppcmode
-    o.symmode = symmode
-    h = Host3(base, o, panels)
-    t0 = time.time()
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--plugin")
+    ap.add_argument("--ppc", action="store_true")
+    ap.add_argument("--panel", action="append")
+    ap.add_argument("--sysdirs", type=lambda s: s.split(";"))
+    ap.add_argument("-i", dest="user", action="append")
+    ap.add_argument("-o", dest="output")
+    ap.add_argument("source")
+    o = ap.parse_args()
+    o.user, o.sysdirs = [[os.path.abspath(d) for d in x] for x in (o.user, o.sysdirs)]
+    o.source, o.output = os.path.abspath(o.source), os.path.abspath(o.output)
+    h = Host3(o.plugin, o, {n: bytes.fromhex(x) for n, x in (p.split("=") for p in o.panel)})
     try:
         r = h.run()
     except CompileFailed as e:
-        print("mwppc3:", e, file=sys.stderr)
-        return 2
-    print("[emu] result %d, %d errors, %d warnings, %.1f s" % (r, h.errors, h.warnings, time.time() - t0), file=sys.stderr)
-    return 0
+        sys.exit("mwppc3: %s" % e)
+    return 1 if r or h.errors else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

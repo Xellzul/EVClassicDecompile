@@ -1,54 +1,147 @@
-"""Rebuild a resource fork from a layout (taken from the user's fork, rsrc.load) with replacement data
-{(type, id): bytes}."""
+"""The application's resource fork and Finder info, put together from what buildkit/resources/N.txt lists.
+
+A line of the list is a place, a resource type and its IDs; the lines stand in the file's order, which is also the order
+of the map and of the names. The places:
+
+  link68   the 68k linker's output (link68.py): the program
+  link     the PowerPC linker's output (link.py): what says where the PowerPC program is
+  ldef     the list definition's own project (ldef.py)
+  app      decomp.toml [app]: what the authors set in the project and in ResEdit
+  sat, windoid   another author's published file, decomp.toml [resources]
+  copy     your copy of the game: name, attributes and bytes
+
+What the list does not call a copy is never taken from your copy: a resource that is missing, empty, or in neither the list nor
+the other side is an error, and no fork is written. Your copy also gives the bytes no tool sets: the head's 240 reserved
+ones, the map's handle and file number, and a handle for each resource.
+"""
+import dataclasses
+import hashlib
+import os
+import re
 import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rsrc  # noqa: E402
+import version  # noqa: E402
+
+KIT = os.path.dirname(version.TOOLS)
+APPLICATION = os.path.basename(version.config()["target"]["data_fork"])
+MODULE = version.config()["target"]["module"]
+HEAD = 256          # the data starts here
+LINK = os.path.join(version.BUILD, "link", MODULE + ".rsrc")
+LDEF = os.path.join(version.BUILD, "ldef", "EVLDEF.rsrc")
+OURS = ("link68", "link", "ldef", "app")       # of these every resource must be in the list
 
 
-def build(f, repl):
-    raw = f.raw
-    # data area: resources in data-offset order, each u32 len + data, as found (check gaps)
-    order = sorted(f.resources, key=lambda r: r.data_offset)
-    data = bytearray(); offs = {}
-    for r in order:
-        offs[id(r)] = len(data)
-        d = repl.get((r.type, r.id), r.data)
-        data += struct.pack('>I', len(d)) + d
-    # names, in name-offset order
-    named = sorted([r for r in f.resources if r.name is not None], key=lambda r: r.name_offset)
-    names = bytearray(); noff = {}
-    seen = {}
-    for r in named:
-        k = r.name_offset
-        if k in seen: noff[id(r)] = seen[k]; continue
-        seen[k] = len(names); noff[id(r)] = len(names)
-        b = r.name.encode('mac-roman'); names += bytes([len(b)]) + b
-    om = f.raw[f.map_start:f.map_start + f.map_len]
-    otl = f.type_list_off
-    oref = {}
-    for t in range(len(set(r.type_order for r in f.resources))):
-        cnt, roff = struct.unpack('>hH', om[otl+2+t*8+4:otl+2+t*8+8])
-        for k in range(cnt+1): oref[(t, k)] = om[otl+roff+k*12+8:otl+roff+k*12+12]
-    types = []
-    for r in f.resources:
-        if r.type not in [t for t, _ in types]: types.append((r.type, []))
-    for r in sorted(f.resources, key=lambda r: (r.type_order, r.ref_order)):
-        dict(types)[r.type].append(r)
-    ntypes = len(types)
-    tl = 2 + 8 * ntypes
-    tlist = bytearray(struct.pack('>h', ntypes - 1)); refs = bytearray(); ro = tl
-    for t, rs in types:
-        tlist += t.encode('mac-roman') + struct.pack('>hH', len(rs) - 1, ro + len(refs))
-        for r in rs:
-            n = noff[id(r)] if r.name is not None else -1
-            refs += struct.pack('>hh', r.id, n) + bytes([r.attrs]) + offs[id(r)].to_bytes(3, 'big') + oref[(r.type_order, r.ref_order)]
-    mp = bytearray(f.raw[f.map_start:f.map_start + 28])
-    tstart = 28
-    name_list = tstart + len(tlist) + len(refs)
-    mp[24:26] = struct.pack('>H', tstart); mp[26:28] = struct.pack('>H', name_list)
-    mp[22:24] = struct.pack('>H', f.file_attrs)
-    mp += tlist + refs + names
-    # header
-    hdr = bytearray(raw[:f.data_start])
-    ds = f.data_start; ms = ds + len(data)
-    hdr[0:16] = struct.pack('>IIII', ds, ms, len(data), len(mp))
-    mp[0:16] = hdr[0:16]
-    return bytes(hdr) + bytes(data) + bytes(mp)
+def ids(text):
+    a, b = re.fullmatch(r"(-?\d+)(?:-(\d+))?", text).groups()
+    return range(int(a), int(b or a) + 1)
+
+
+def plan(ver=version.VERSION):
+    """[(place, type, ID)] in the file's order"""
+    out = []
+    with open(os.path.join(KIT, "resources", ver + ".txt"), encoding="utf-8") as f:
+        for line in f:
+            if line.strip() and not line.startswith("#"):
+                place, kind, *runs = line.split()
+                out += [(place, kind, i) for run in runs for i in ids(run)]
+    return out
+
+
+def load(path, what):
+    if not os.path.isfile(path) or os.path.getsize(path) < HEAD:
+        sys.exit("no resource fork: %s is missing or empty (%s)" % (what, path))
+    return rsrc.load(path)
+
+
+def build(copy, places, made):
+    """The fork's bytes. COPY: the original; PLACES: plan(); MADE: {place: {(type, ID): resource}}, all that our tools made"""
+    theirs = {(r.type, r.id): r for r in copy.resources}
+    listed = {(t, i): place for place, t, i in places}
+    bad = ["your copy has no %s %d" % k for k in listed if k not in theirs]
+    bad += ["your copy has %s %d, which the list lacks" % k for k in theirs if k not in listed]
+    for place in OURS:
+        bad += ["%s made %s %d, which is not its own in the list" % (place, *k) for k in made[place] if listed.get(k) != place]
+    for k, place in listed.items():
+        if place != "copy" and not (k in made.get(place, {}) and made[place][k].data):
+            bad.append("%s did not make %s %d" % (place, *k))
+    if bad or len(listed) != len(places):
+        sys.exit("the resource fork is not built:\n  " + "\n  ".join(bad or ["a resource stands in the list twice"]))
+
+    raw, rows = copy.raw[copy.map_start:], []
+    for place, kind, i in places:
+        old = theirs[kind, i]
+        at = copy.type_list_off + struct.unpack_from(">H", raw, copy.type_list_off + 8 + 8 * old.type_order)[0] + 12 * old.ref_order
+        rows.append((old if place == "copy" else made[place][kind, i], raw[at + 8:at + 12]))
+    return pack(rows, copy.raw[16:HEAD], raw[16:22])
+
+
+def pack(rows, head_rest=bytes(HEAD - 16), map_rest=bytes(6)):
+    """A resource fork of ROWS, (resource, its handle in the map), in their order"""
+    data, names, refs = bytearray(), bytearray(), {}
+    for r, handle in rows:
+        name = -1
+        if r.name is not None:
+            name = len(names)
+            text = r.name.encode("mac-roman")
+            names += bytes([len(text)]) + text
+        refs.setdefault(r.type, []).append(struct.pack(">hhI", r.id, name, r.attrs << 24 | len(data)) + handle)
+        data += struct.pack(">I", len(r.data)) + r.data
+    types, lists = struct.pack(">h", len(refs) - 1), b""
+    for kind, rs in refs.items():
+        types += kind.encode("mac-roman") + struct.pack(">hH", len(rs) - 1, 2 + 8 * len(refs) + len(lists))
+        lists += b"".join(rs)
+    size = 28 + len(types) + len(lists)
+    head = struct.pack(">4I", HEAD, HEAD + len(data), len(data), size + len(names))
+    return head + head_rest + data + head + map_rest + struct.pack(">3H", 0, 28, size) + types + lists + names
+
+
+def made(link68, link, ldef, places):
+    """{place: its resources} for each of PLACES (plan()) but the copies, from the linkers' output and decomp.toml"""
+    cfg = version.config()
+    out = {}
+    # the 68k linker's own SIZE is not used: the fork has the PowerPC project's
+    out["link68"] = [r for r in load(link68, "the 68k linker's output").resources if r.type != "SIZE"]
+    out["link"] = load(link, "the PowerPC linker's output, link.py's").resources
+    out["ldef"] = load(ldef, "the list definition, ldef.py's").resources
+    if "segment_attributes" in cfg["link68"]:
+        out["link68"] = [dataclasses.replace(r, attrs=cfg["link68"]["segment_attributes"]) for r in out["link68"]]
+    for place in sorted({p for p, _, _ in places} & set(cfg["resources"])):
+        spec = cfg["resources"][place]
+        rs = load(version.path(spec["file"]), "an input").resources
+        out[place] = [dataclasses.replace(r, type=spec["type"], name=spec["name"], attrs=spec["attributes"])
+                      for r in rs] if "type" in spec else rs
+    out["app"] = [resource("SIZE", i, struct.pack(">HII", cfg["app"]["size_flags"], memory(most), memory(least)))
+                  for i, most, least in cfg["app"]["memory"]]
+    return {place: {(r.type, r.id): r for r in rs} for place, rs in out.items()}
+
+
+def resource(kind, i, data, name=None, attributes=0):
+    return rsrc.Resource(kind, i, name, attributes, 0, data, 0, 0, 0)
+
+
+def memory(text):
+    """a number of bytes, or of kilobytes with a K"""
+    return int(text[:-1]) * 1024 if text.endswith("K") else int(text)
+
+
+def finder_info():
+    """The 32 bytes the Finder keeps of the application, from decomp.toml [app]"""
+    app = version.config()["app"]
+    return (app["type"].encode("mac-roman") + app["creator"].encode("mac-roman")
+            + struct.pack(">H2hh8xB7x", app["finder_flags"], *app["icon_place"], 0, app.get("finder_script", 0)))
+
+
+def assemble(link68, original, out, link=LINK, ldef=LDEF):
+    """Write the resource fork OUT and the Finder info beside it; returns the fork's SHA-256"""
+    info = os.path.splitext(out)[0] + ".finf"
+    for f in out, info:
+        if os.path.exists(f):
+            os.remove(f)
+    fork = build(load(original, "your copy of the game"), plan(), made(link68, link, ldef, plan()))
+    for f, b in (out, fork), (info, finder_info()):
+        with open(f, "wb") as fh:
+            fh.write(b)
+    return hashlib.sha256(fork).hexdigest()

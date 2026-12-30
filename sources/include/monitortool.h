@@ -1,17 +1,22 @@
-/* monitortool.h -- Monitor Tool. Notes: Research/classic/procedure.md */
 #ifndef MONITORTOOL_H
 #define MONITORTOOL_H
 
 #include <Quickdraw.h>
 
-#define kMaxClutEntries	256
+#define kMaxClutEntries 256
+
+/* RGBColor components */
+#define kColorFull          0xFFFF
+#define kColorThreeQuarter  0xC000
+#define kColorHalf          0x8000
+#define kColorQuarter       0x4000
 
 #pragma options align=mac68k
 
 typedef struct FractColor {
-	long	red;
-	long	green;
-	long	blue;
+    unsigned long red;
+    unsigned long green;
+    unsigned long blue;
 } FractColor;
 
 #pragma options align=reset

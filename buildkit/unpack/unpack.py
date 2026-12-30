@@ -1,107 +1,174 @@
 #!/usr/bin/env python3
-"""unpack.py INPUTS DEST -- lay out every tool, library, header and game copy the kit reads, from the original
-downloads in one folder (input-files/README.md lists them), the way their installers and discs hold them, without
-running any. Run by the Dockerfile; DEST is /opt/evc, which then holds toolchain/ and game/ as the repository's own
-tools expect them (layout.tsv: each file, its size and SHA-256, and the member of which download it is).
+"""Take what the builds read out of the downloads, without running any of them.
 
-Every input is optional: a target is laid out when all of its inputs are there, and DEST/targets.txt lists those."""
+    unpack.py INPUTS DEST
+
+INPUTS has the downloads and SHA256SUMS (input-files/); DEST gets toolchain/ and game/. layout.tsv lists it. A line
+`[FILE] how` begins a download: `how` is the steps to its contents.
+
+  zip         the largest file in it
+  unar        StuffIt, Compact Pro, BinHex or MacBinary: the files in it; the largest, if a step follows
+  disc        an HFS volume: its files, folder:folder:file
+  installer   one of Ambrosia's (installers.py): its files
+  file        the file itself
+
+A line `on`, a disc image, data or rsrc, a file of the disc: where the download is not in INPUTS but the image is, that fork
+is the download. The lines after it are places in DEST, what goes there, its SHA-256, and the member it is:
+
+  data, rsrc  a fork of it
+  both        both forks, as PLACE.data and PLACE.rsrc
+  game        both forks, the resource fork in .rsrc/ beside the other
+  headers     every .h of a folder, and what has no ending: <cstdlib>
+
+A download that is not there is left out; what is there has to be the file it should be.
+"""
 import hashlib
-import shutil
+import os
+import struct
+import subprocess
 import sys
+import tempfile
+import zipfile
 from pathlib import Path
 
-import sources
-import vise_ev
+import installers
+import macfs
 
 HERE = Path(__file__).resolve().parent
-TARGETS = ["classic"]
 
 
-def read_layout():
-    rows = []
-    for line in open(HERE / "layout.tsv", encoding="utf-8"):
-        if line.startswith("#") or not line.strip():
-            continue
-        dest, size, sha, src, member, fork, targets = line.rstrip("\n").split("\t")
-        rows.append((dest, int(size), sha, src, member, fork, targets.split()))
-    return rows
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
 
 
-def file_sha(p):
-    h = hashlib.sha256()
-    with open(p, "rb") as f:
-        for b in iter(lambda: f.read(1 << 22), b""):
-            h.update(b)
-    return h.hexdigest()
+def file_sha(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def check_inputs(src):
-    """the inputs present, each checked; exits on a wrong copy"""
-    have, bad = set(), 0
-    for key, (name, sha, _op) in sources.SOURCES.items():
-        p = src / name
-        if not p.is_file():
-            continue
-        ok = file_sha(p) == sha
-        print("  %s %s" % ("ok      " if ok else "WRONG   ", name), flush=True)
-        bad += not ok
-        have.add(key)
-    if (src / vise_ev.BIN).is_file():
-        ok = file_sha(src / vise_ev.BIN) == vise_ev.BIN_SHA256
-        print("  %s %s" % ("ok      " if ok else "WRONG   ", vise_ev.BIN), flush=True)
-        bad += not ok
-        have.add("ev105")
-    if bad:
-        sys.exit("unpack: an input is not the expected copy (input-files/README.md lists them)")
-    return have
+# -- what a download holds: names, and read(name) gives (data fork, resource fork) ---------------------------------
+class Folder:
+    """what unar wrote: a file's resource fork is in NAME.rsrc, an AppleDouble file"""
+
+    def __init__(self, archive, folder):
+        self.folder = folder
+        unar(archive, folder)
+        self.names = [f.relative_to(folder).as_posix() for f in folder.rglob("*") if f.is_file() and f.suffix != ".rsrc"]
+
+    def read(self, name):
+        data, rsrc = self.folder / name, self.folder / (name + ".rsrc")
+        return (data.read_bytes() if data.exists() else b"",
+                macfs.appledouble_rsrc(rsrc.read_bytes()) if rsrc.exists() else b"")
 
 
-def main(src, dest):
-    src, dest = Path(src), Path(dest)
-    rows = read_layout()
-    print("checking the inputs in %s ..." % src, flush=True)
-    have = check_inputs(src)
-    targets, used = [], set()
-    for t in TARGETS:
-        need = sorted({r[3] for r in rows if t in r[6] and r[3] != "-"})
-        gone = [sources.SOURCES[k][0] if k in sources.SOURCES else vise_ev.BIN for k in need if k not in have]
-        if gone:
-            print("  %-8s left out: no %s" % (t, ", ".join(gone)))
+class Disc:
+    def __init__(self, image):
+        self.hfs = macfs.Hfs(image)
+        self.records = {":".join(parts): record for parts, record in self.hfs.files()}
+        self.names = list(self.records)
+
+    def read(self, name):
+        return self.hfs.forks(self.records[name])
+
+
+class File:
+    def __init__(self, path):
+        self.path, self.names = path, [path.name]
+
+    def read(self, _name):
+        return self.path.read_bytes(), b""
+
+
+def unar(archive, folder):
+    return subprocess.run(["unar", "-q", "-f", "-k", "visible", "-o", folder, archive], stdout=subprocess.DEVNULL).returncode
+
+
+def contents(path, how, work):
+    """follow the steps HOW"""
+    *before, last = how.split()
+    for step in before:
+        work = Path(tempfile.mkdtemp(dir=work))
+        if step == "zip":
+            with zipfile.ZipFile(path) as z:
+                path = Path(z.extract(max(z.infolist(), key=lambda i: i.file_size), work))
         else:
-            targets.append(t)
-            used |= set(need)
-    want = [r for r in rows if set(r[6]) & set(targets)]
-    for key in [k for k in list(sources.SOURCES) + ["ev105"] if k in used]:
-        print("unpacking %s" % key, flush=True)
-        s = vise_ev.open_source(src) if key == "ev105" else sources.open_source(key, src, {r[4] for r in want if r[3] == key})
-        n = 0
-        for dest_rel, size, sha, k, member, fork, _t in want:
-            if k != key:
+            unar(path, work)
+            path = max((f for f in work.rglob("*") if f.is_file()), key=lambda f: f.stat().st_size)
+    if last == "unar":
+        return Folder(path, Path(tempfile.mkdtemp(dir=work)))
+    if last == "installer":
+        return installers.Installer(path.read_bytes())
+    return {"disc": Disc, "file": File}[last](path)
+
+
+def pieces(source, place, what, member):
+    """[(place, bytes)] of a line of layout.tsv"""
+    if what == "headers":
+        names = [n.rpartition(":")[2] for n in source.names if n.rpartition(":")[0] == member]
+        return sorted((place + "/" + n, source.read(member + ":" + n)[0]) for n in names if n.endswith(".h") or n.isalnum())
+    data, rsrc = source.read(member)
+    folder, _, name = place.rpartition("/")
+    return {"data": [(place, data)], "rsrc": [(place, rsrc)], "both": [(place + ".data", data), (place + ".rsrc", rsrc)],
+            "game": [(place, data), (folder + "/.rsrc/" + name, rsrc)]}[what]
+
+
+def off_disc(image, fork, member, to):
+    """write a fork of a disc's file to TO; returns whether the disc has it"""
+    try:
+        data, rsrc = Disc(image).read(member)
+    except (KeyError, ValueError, IndexError, struct.error):      # another disc, or not all of it
+        return False
+    to.write_bytes({"data": data, "rsrc": rsrc}[fork])
+    return True
+
+
+def layout():
+    """[(download, how, (image, fork, member) or None, [(place, what, SHA-256, member)])]"""
+    out = []
+    for line in (HERE / "layout.tsv").read_text(encoding="utf-8").splitlines():
+        if line.startswith("["):
+            name, how = line[1:].split("] ")
+            out.append([name, how, None, []])
+        elif line.startswith("on\t"):
+            out[-1][2] = line.split("\t")[1:]
+        elif line and not line.startswith("#"):
+            out[-1][3].append(line.split("\t"))
+    return out
+
+
+def main(inputs, dest):
+    inputs, dest, bad = Path(inputs), Path(dest), []
+    sums = {n: s for s, n in (line.split(maxsplit=1) for line in (inputs / "SHA256SUMS").read_text().splitlines())}
+    for name, how, disc, rows in layout():
+        with tempfile.TemporaryDirectory() as work:
+            path, origin = inputs / name, name
+            if not path.is_file() and disc and (inputs / disc[0]).is_file():
+                path, origin = Path(work, path.name), "%s, from %s" % (name, disc[0])
+                print("from %s: " % disc[0], end="")
+                if not off_disc(inputs / disc[0], *disc[1:], path):
+                    print("no %s" % name, flush=True)
+                    bad.append(origin)
+                    continue
+            if not path.is_file():
+                print("not there: %s" % name, flush=True)
                 continue
-            try:
-                b = s.read(member, fork)
-            except KeyError:
-                if fork != "finf":
-                    raise
-                print("  note: %s has no Finder info for %s: the build's .finf/ stays empty" % (key, member))
+            print(name, flush=True)
+            if file_sha(path) != sums[name]:
+                bad.append(origin)
                 continue
-            if len(b) != size or hashlib.sha256(b).hexdigest() != sha:
-                sys.exit("unpack: %s %s (%s) is not the expected file for %s" % (key, member, fork, dest_rel))
-            p = dest / dest_rel
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_bytes(b)
-            n += 1
-        print("  %d files" % n, flush=True)
-        del s
-        shutil.rmtree(sources.WORK / key, ignore_errors=True)
-    for dest_rel, *_r in [r for r in want if r[3] == "-"]:
-        p = dest / dest_rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(b"")
-    shutil.rmtree(sources.WORK, ignore_errors=True)
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / "targets.txt").write_text("".join(t + "\n" for t in targets))
-    print("unpack: done; targets: %s" % (" ".join(targets) or "none"))
+            source = contents(path, how, work)
+            for place, what, sha, member in rows:
+                files = pieces(source, place, what, member)
+                have = sha256(b"".join(os.path.basename(p).encode() + data for p, data in files) if what == "headers" else
+                              b"".join(data for _, data in files))
+                if have != sha:
+                    bad.append("%s, %s: %s" % (name, member, have))
+                for p, data in files:
+                    (dest / p).parent.mkdir(parents=True, exist_ok=True)
+                    (dest / p).write_bytes(data)
+            del source
+    if bad:
+        sys.exit("not the expected file:\n  " + "\n  ".join(bad))
 
 
 if __name__ == "__main__":

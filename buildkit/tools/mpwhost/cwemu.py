@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""cwemu.py -- run an MPW PowerPC tool (PEF: the old CodeWarrior MWCPPC / MWC68K) under Unicorn with a Python
-StdCLib/InterfaceLib shim.
-usage: python -I cwemu.py <tool.data> -- <tool args...>     (cwd = where paths resolve; Mac ':' paths map to '/')
-The PEF loader is machost/mwppcemu_base.py's."""
+"""A tool of MPW, a PowerPC program in a PEF container, under Unicorn, with the parts of StdCLib and the Toolbox that the
+CodeWarrior compilers call.
+
+    python -I cwemu.py TOOL.data -- ARGUMENTS
+
+TOOL.rsrc is its resource fork. A path is looked for from the current folder; MPW_NAME in the environment is the shell variable
+NAME."""
 import os, struct, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "machost"))
 import mwppcemu_base as M
@@ -14,6 +17,16 @@ STUB, STUBSZ = 0x0f000000, 0x20000
 BASE = 0x10000000
 RAM = 0x20000000
 RET = STUB + STUBSZ - 4
+# The string calls a compile makes by the hundred thousand, as PowerPC code: a call that leaves the emulator
+# for Python costs a thousand times as much.
+NATIVE = {
+    "strcmp": "88A30000 88C40000 38630001 38840001 7C053040 40820014 2C050000 4082FFE4 38600000 4E800020"
+              " 38600001 4D810020 3860FFFF 4E800020",
+    "strlen": "7C641B78 88A30000 38630001 2C050000 4082FFF4 7C641850 3863FFFF 4E800020",
+    "strcpy": "7C651B78 88C40000 98C50000 38840001 38A50001 2C060000 4082FFEC 4E800020",
+    "tolower": "3883FFBF 28040019 4D810020 38630020 4E800020",
+    "toupper": "3883FF9F 28040019 4D810020 3863FFE0 4E800020",
+}
 
 
 class Exit(Exception):
@@ -75,14 +88,14 @@ class Emu:
         self.wr(a, struct.pack(">H", v & 0xffff))
 
     def cstr(self, a):
-        out = bytearray()
+        out = b""
         while True:
-            c = self.rd(a, 1)
-            if c == b"\0":
-                break
+            c = self.rd(a, 64 - (a & 63))
+            n = c.find(b"\0")
+            if n >= 0:
+                return out + c[:n]
             out += c
-            a += 1
-        return bytes(out)
+            a += len(c)
 
     def pstr(self, a):
         n = self.rd(a, 1)[0]
@@ -119,7 +132,9 @@ class Emu:
             classes.append((w >> 24) & 0xf)
         self.names = names
         tv = STUB + 0x10000
+        native = tv + 0xc000
         imp = []
+        self.handlers = {}
         self.data_addr = {}
         for i, n in enumerate(names):
             if classes[i] == 1:   # data
@@ -128,7 +143,12 @@ class Emu:
                 imp.append(a)
             else:
                 uc.mem_write(STUB + 4 * i, struct.pack(">I", 0x4e800020))
-                uc.mem_write(tv + 8 * i, struct.pack(">II", STUB + 4 * i, 0))
+                at = STUB + 4 * i
+                if n in NATIVE:
+                    at, code = native, bytes.fromhex(NATIVE[n])
+                    uc.mem_write(at, code)
+                    native += len(code)
+                uc.mem_write(tv + 8 * i, struct.pack(">II", at, 0))
                 imp.append(tv + 8 * i)
         uc.mem_write(RET, struct.pack(">I", 0x4e800020))
         p.relocate(images, bases, imp)
@@ -141,7 +161,7 @@ class Emu:
         self.init_data()
 
     def data_size(self, n):
-        return {"_iob": 24 * 12, "_IntEnv": 128, "__p_CType": 4, "errno": 4}.get(n, 16)
+        return {"_iob": 24 * 12, "_IntEnv": 128, "__p_CType": 4, "errno": 4, "__target_for_exit": 512}.get(n, 16)
 
     def init_data(self):
         D = self.data_addr
@@ -197,10 +217,14 @@ class Emu:
         return False
 
     def on_import(self, uc, addr, size, data):
-        i = (addr - STUB) // 4
-        name = self.names[i]
-        fn = getattr(self, "f_" + name, None)
-        args = [uc.reg_read(R(3 + k)) for k in range(8)]
+        if addr not in self.handlers:
+            name = self.names[(addr - STUB) // 4]
+            fn = getattr(self, "f_" + name, None)
+            # its named arguments; of the functions with *a one alone reads that
+            n = 8 if name == "CallUniversalProc" or fn is None else fn.__code__.co_argcount - 1
+            self.handlers[addr] = name, fn, [R(3 + k) for k in range(n)]
+        name, fn, regs = self.handlers[addr]
+        args = [uc.reg_read(r) for r in regs]
         try:
             if fn is None:
                 raise RuntimeError("import %s not implemented args=%s lr=0x%x" % (name, [hex(a) for a in args[:4]], uc.reg_read(UC_PPC_REG_LR) - BASE))
@@ -233,6 +257,7 @@ class Emu:
         return self.exitcode
 
     # ---- varargs
+
     def fmt(self, f, nextint, nextdbl):
         f = f.decode("latin1")
         out = ""
@@ -270,7 +295,6 @@ class Emu:
                 j += 1
             cv = f[j:j + 1]
             j += 1
-            pre = "%" + "".join(ch for ch in f[i + 1:] [: (len(f[i + 1:j]) )] if False)
             spec = "%" + "".join(ch for ch in flags if ch in "-+ #0") + spec_w + prec
             if cv in "di":
                 v = s32(nextint())
@@ -411,101 +435,6 @@ class Emu:
         self.fds[fd] = f
         return fd
 
-    def f_open(self, path, flags, *a):
-        p = hp(self.cstr(path).decode("mac_roman"))
-        # MPW: O_RDONLY 0, O_WRONLY 1, O_RDWR 2, O_APPEND 8, O_RSRC 16, O_ALIAS 32, O_CREAT 0x100, O_TRUNC 0x200, O_EXCL 0x400
-        if flags & 16:
-            return u32(-1)
-        mode = {0: "rb", 1: "wb", 2: "r+b"}[flags & 3]
-        try:
-            if (flags & 3) != 0 and not (flags & 0x200) and os.path.exists(p):
-                mode = "r+b"
-            if (flags & 3) == 0 and not os.path.exists(p):
-                return u32(-1)
-            if flags & 0x100 and not os.path.exists(p):
-                open(p, "wb").close()
-            f = open(p, mode)
-        except OSError as e:
-            self.w32(self.data_addr["errno"], 2)
-            return u32(-1)
-        return self.newfd(f)
-
-    def f_close(self, fd, *a):
-        f = self.fds.pop(fd, None)
-        if f:
-            f.close()
-        return 0
-
-    def f_read(self, fd, buf, n, *a):
-        f = self.fds.get(fd)
-        if fd == 0:
-            return 0
-        d = f.read(n)
-        self.wr(buf, d)
-        return len(d)
-
-    def f_write(self, fd, buf, n, *a):
-        d = self.rd(buf, n)
-        if fd in self.out:
-            self.out[fd].write(d); self.out[fd].flush()
-        else:
-            self.fds[fd].write(d)
-        return n
-
-    def f_lseek(self, fd, off, whence, *a):
-        f = self.fds[fd]
-        f.seek(s32(off), whence)
-        return f.tell()
-
-    def f_faccess(self, path, cmd, *a):
-        p = hp(self.cstr(path).decode("mac_roman"))
-        return 0 if os.path.exists(p) else u32(-1)
-
-    def f_remove(self, path, *a):
-        try:
-            os.remove(hp(self.cstr(path).decode("mac_roman")))
-            return 0
-        except OSError:
-            return u32(-1)
-
-    def f_fopen(self, path, mode, *a):
-        p = hp(self.cstr(path).decode("mac_roman"))
-        m = self.cstr(mode).decode().replace("b", "") + "b"
-        try:
-            f = open(p, m)
-        except OSError:
-            return 0
-        for k in range(3, 12):
-            fp = self.iob + 24 * k
-            if fp not in self.files:
-                self.files[fp] = f
-                self.wr(fp, bytes(24))
-                return fp
-        return 0
-
-    def f_fclose(self, fp, *a):
-        f = self.files.pop(fp, None)
-        if f is not None and not isinstance(f, int):
-            f.close()
-        return 0
-
-    def f_fgets(self, buf, n, fp, *a):
-        f = self.files[fp]
-        if isinstance(f, int):
-            return 0
-        line = f.readline(n - 1)
-        if not line:
-            return 0
-        self.wr(buf, line + b"\0")
-        return buf
-
-    def f_ftell(self, fp, *a):
-        return self.files[fp].tell()
-
-    def f_fseek(self, fp, off, wh, *a):
-        self.files[fp].seek(s32(off), wh)
-        return 0
-
     # memory/strings
     def f_malloc(self, n, *a):
         return self.alloc(n)
@@ -543,13 +472,6 @@ class Emu:
         i = self.rd(p, n).find(bytes([c & 0xff]))
         return p + i if i >= 0 else 0
 
-    def f_strlen(self, p, *a):
-        return len(self.cstr(p))
-
-    def f_strcpy(self, d, s, *a):
-        self.wr(d, self.cstr(s) + b"\0")
-        return d
-
     def f_strncpy(self, d, s, n, *a):
         x = self.cstr(s)[:n]
         self.wr(d, x + b"\0" * (n - len(x)))
@@ -558,10 +480,6 @@ class Emu:
     def f_strcat(self, d, s, *a):
         self.wr(d + len(self.cstr(d)), self.cstr(s) + b"\0")
         return d
-
-    def f_strcmp(self, a, b, *x):
-        A, B = self.cstr(a), self.cstr(b)
-        return (A > B) - (A < B)
 
     def f_strncmp(self, a, b, n, *x):
         A, B = self.cstr(a)[:n], self.cstr(b)[:n]
@@ -578,17 +496,13 @@ class Emu:
         return p + i if i >= 0 else 0
 
     def f_strspn(self, p, q, *a):
-        s, t = self.cstr(p), set(self.cstr(q))
+        t = self.cstr(q)        # read up to the first other character only: P may be a whole source file
         n = 0
-        while n < len(s) and s[n] in t:
+        while True:
+            c = self.rd(p + n, 1)
+            if c == b"\0" or c not in t:
+                return n
             n += 1
-        return n
-
-    def f_toupper(self, c, *a):
-        return c - 32 if 97 <= c <= 122 else c
-
-    def f_tolower(self, c, *a):
-        return c + 32 if 65 <= c <= 90 else c
 
     def f_abs(self, v, *a):
         return abs(s32(v))
@@ -620,7 +534,8 @@ class Emu:
         if endp:
             self.w32(endp, p + (k if k > j else 0))
         return v
-    # ---- MathLib (lane EVCC): float literal conversion in MWCPPC 1.x
+
+    # ---- MathLib: float literal conversion in MWCPPC 1.x
     def f_feclearexcept(self, *a):
         return 0
 
@@ -642,8 +557,6 @@ class Emu:
         self.uc.reg_write(UC_PPC_REG_FPR0 + 1, struct.unpack(">Q", struct.pack(">d", v))[0])
         return None
 
-    def f_atof(self, p, *a):
-        raise RuntimeError("atof")
 
     def f_exit(self, code, *a):
         raise Exit(s32(code))
@@ -654,9 +567,6 @@ class Emu:
     def f_signal(self, *a):
         return 0
 
-    def f___setjmp(self, buf, *a):
-        return 0
-
     def f_getenv(self, name, *a):
         k = self.cstr(name).decode('latin1')
         v = os.environ.get('MPW_' + k)
@@ -665,8 +575,6 @@ class Emu:
         if k not in self._env:
             q = self.alloc(len(v) + 2); self.wr(q, v.encode('mac_roman') + bytes(1)); self._env[k] = q
         return self._env[k]
-    def f_getenv_old(self, *a):
-        return 0
 
     def f__BreakPoint(self, *a):
         raise RuntimeError("BreakPoint")
@@ -677,7 +585,7 @@ class Emu:
             self.w32(p, t)
         return t
 
-    # ---- InterfaceLib (just what MrC touched)
+    # ---- InterfaceLib (what the tools touch)
     def f_NewHandle(self, n, *a):
         return self.newh(n)
 
@@ -709,6 +617,7 @@ class Emu:
     f_TempHLock = f_DisposePtr
     f_ReleaseResource = f_DisposePtr
     f_SetResLoad = f_DisposePtr
+    f_SetCursor = f_DisposePtr
     f_ShowCursor = f_DisposePtr
     f_Debugger = f_DisposePtr
 
@@ -717,16 +626,7 @@ class Emu:
 
     f_HSetState = f_DisposePtr
 
-    def f_FreeMem(self, *a):
-        return 0x4000000
-
-    f_PurgeSpace = lambda self, tot, cont, *a: (self.w32(tot, 0x4000000), self.w32(cont, 0x4000000))[0]
-    f_TempMaxMem = lambda self, grow, *a: (self.w32(grow, 0), 0x4000000)[1]
-    f_StackSpace = lambda self, *a: self.uc.reg_read(R(1)) - self.stack_low
-    f_GetApplLimit = lambda self, *a: self.stack_low
     f_TickCount = lambda self, *a: int(time.time() * 60) & 0xffffffff
-    f_LMGetCurrentA5 = lambda self, *a: 0
-    f_ResError = lambda self, *a: 0
 
     def f_BlockMove(self, s, d, n, *a):
         if n:
@@ -747,12 +647,10 @@ class Emu:
         if d:
             dofs, mofs, dlen, mlen = struct.unpack_from(">IIII", d, 0)
             tl = mofs + struct.unpack_from(">H", d, mofs + 24)[0]
-            nl = mofs + struct.unpack_from(">H", d, mofs + 26)[0]
             nt = struct.unpack_from(">H", d, tl)[0] + 1
             for t in range(nt):
                 typ, cnt, ro = struct.unpack_from(">4sHH", d, tl + 2 + 8 * t)
                 for r in range(cnt + 1):
-                    rid, no, a_hi, a_lo, _h = struct.unpack_from(">hHBHxxxx", d, tl + ro + 12 * r) if False else (None,) * 5
                     rid = struct.unpack_from(">h", d, tl + ro + 12 * r)[0]
                     off3 = d[tl + ro + 12 * r + 5: tl + ro + 12 * r + 8]
                     off = (off3[0] << 16) | (off3[1] << 8) | off3[2]
@@ -763,9 +661,6 @@ class Emu:
 
     def f_Get1Resource(self, typ, rid, *a):
         return self.f_GetResource(typ, rid)
-
-    def f_HomeResFile(self, h, *a):
-        return 1
 
     def f_GetResource(self, typ, rid, *a):
         t = struct.pack(">I", typ)
@@ -791,11 +686,6 @@ class Emu:
             o += 1 + ln
         self.wr(buf, b"\0")
 
-    def f_Microseconds(self, p, *a):
-        t = int(time.time() * 1e6)
-        self.w32(p, t >> 32)
-        self.w32(p + 4, t & 0xffffffff)
-
     def f_NewRoutineDescriptor(self, proc, info, isa, *a):   # MWC68K (CW8+): native code, the proc itself
         return proc
 
@@ -803,7 +693,7 @@ class Emu:
 
     def f_CallUniversalProc(self, proc, info, *a):
         # MWC68K's `_68K` code resources (SANE glue for float constants): 68k code, the "descriptor" above is the
-        # resource itself (lane EV68CC)
+        # resource itself
         if not hasattr(self, "mm68"):
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             import mm68k
@@ -817,82 +707,6 @@ class Emu:
     f_DisposeHandle = f_DisposePtr
     f_TempHUnlock = f_DisposePtr
     f_MemError = lambda self, *a: 0
-    f_CurResFile = lambda self, *a: 1
-    f_MaxMem = lambda self, grow, *a: (self.w32(grow, 0), 0x4000000)[1]
-
-    def f_ctime(self, p, *a):
-        q = self.alloc(32)
-        self.wr(q, time.strftime("%a %b %d %H:%M:%S %Y").encode() + bytes([32,0]))
-        return q
-
-    def f_localtime(self, p, *a):
-        q = self.alloc(48)
-        t = time.localtime()
-        for i, v in enumerate((t.tm_sec, t.tm_min, t.tm_hour, t.tm_mday, t.tm_mon - 1, t.tm_year - 1900, (t.tm_wday + 1) % 7, t.tm_yday - 1, 0)):
-            self.w32(q + 4 * i, v)
-        return q
-
-    def f_ResolvePath(self, raw, res, isf, had, *a):
-        p = self.cstr(raw)
-        self.wr(res, p + bytes([0]))
-        ex = os.path.exists(hp(p.decode("mac_roman")))
-        if isf:
-            self.wr(isf, bytes([1 if os.path.isdir(hp(p.decode("mac_roman"))) else 0]))
-        if had:
-            self.wr(had, bytes([0]))
-        return 0 if ex else u32(-43)
-
-
-    def pbname(self, pb):
-        nm = self.r32(pb + 18)
-        return self.pstr(nm).decode("mac_roman") if nm else ""
-
-    def f_PBOpenSync(self, pb, *a):
-        p = hp(self.pbname(pb))
-        if not os.path.isfile(p):
-            self.w16(pb + 16, 0xffd5)
-            return u32(-43)
-        fd = self.newfd(open(p, "rb"))
-        self.w16(pb + 24, fd)
-        self.w16(pb + 16, 0)
-        return 0
-
-    def f_PBReadSync(self, pb, *a):
-        fd = self.r16(pb + 24)
-        buf, cnt, mode, off = self.r32(pb + 32), self.r32(pb + 36), self.r16(pb + 44), self.r32(pb + 46)
-        f = self.fds[fd]
-        if mode & 3 == 1:
-            f.seek(off)
-        elif mode & 3 == 3:
-            f.seek(s32(off), 1)
-        d = f.read(cnt)
-        self.wr(buf, d)
-        self.w32(pb + 40, len(d))
-        err = 0 if len(d) == cnt else u32(-39)
-        self.w16(pb + 16, err & 0xffff)
-        return err
-
-    def f_PBCloseSync(self, pb, *a):
-        f = self.fds.pop(self.r16(pb + 24), None)
-        if f:
-            f.close()
-        self.w16(pb + 16, 0)
-        return 0
-
-    def f_PBGetEOFAsync(self, pb, *a):
-        f = self.fds[self.r16(pb + 24)]
-        cur = f.tell()
-        f.seek(0, 2)
-        self.w32(pb + 28, f.tell())
-        f.seek(cur)
-        self.w16(pb + 16, 0)
-        return 0
-
-    def f_PBGetFPosSync(self, pb, *a):
-        f = self.fds[self.r16(pb + 24)]
-        self.w32(pb + 46, f.tell())
-        self.w16(pb + 16, 0)
-        return 0
 
     def spec_new(self, spec, path):
         if not hasattr(self, "specs"):
@@ -904,7 +718,6 @@ class Emu:
         self.w32(spec + 2, i)
         self.wr(spec + 6, bytes([len(base)]) + base + bytes(63 - len(base)))
 
-
     def f_MakeResolvedFSSpec(self, vol, dirid, path, spec, isf, had, leaf, *a):
         p = hp(self.pstr(path).decode("mac_roman"))
         self.spec_new(spec, p)
@@ -915,28 +728,6 @@ class Emu:
         if leaf:
             self.wr(leaf, bytes([0]))
         return 0 if os.path.exists(p) else u32(-43)
-
-
-
-    def f_Create(self, name, vref, creator, ftype, *a):
-        p = hp(self.pstr(name).decode("mac_roman"))
-        if os.path.exists(p):
-            return u32(-48)
-        open(p, "wb").close()
-        return 0
-
-
-    def f_FSDelete(self, name, vref, *a):
-        try:
-            os.remove(hp(self.pstr(name).decode("mac_roman")))
-            return 0
-        except OSError:
-            return u32(-43)
-
-
-    def f_PBSetCatInfoSync(self, pb, *a):
-        self.w16(pb + 16, 0)
-        return 0
 
     def guest(self, tv, *args):
         uc = self.uc
@@ -966,26 +757,9 @@ class Emu:
         for i, it in enumerate(items):
             self.wr(base + i * size, it)
 
-    def f_bsearch(self, key, base, n, size, cmp, *a):
-        lo, hi = 0, n
-        while lo < hi:
-            mid = (lo + hi) // 2
-            r = self.guest(cmp, key, base + mid * size)
-            if r == 0:
-                return base + mid * size
-            if r < 0:
-                hi = mid
-            else:
-                lo = mid + 1
-        return 0
-
-    def f_GetToolTrapAddress(self, *a):
-        return 0
-
     def f_setvbuf(self, *a):
         return 0
     def f_InitGraf(self, *a): return 0
-    def f_SetCursor(self, *a): return 0
     def f_GetCursor(self, *a): return 0
     def f_PtrAndHand(self, *a): return 0
     def f_TrapAvailable(self, *a): return 1
@@ -998,7 +772,6 @@ class Emu:
     f_LMGetMemErr = lambda self, *a: 0
     f_MoveHHi = f_DisposePtr
     f_NewPtrClear = f_NewPtr
-    f_FindFolder = lambda self, *a: u32(-43)
     f_IUMagIDString = lambda self, a, b, la, lb, *x: 0 if (la == lb and self.rd(a, la).lower() == self.rd(b, lb).lower()) else 1
 
     def f_p2cstr(self, p, *a):
@@ -1009,17 +782,12 @@ class Emu:
         n = self.rd(s, 1)[0]
         self.wr(d, self.rd(s, n + 1)); return d
     def f_PLstrlen(self, s, *a): return self.rd(s, 1)[0]
-    def f_PLstrcat(self, d, s, *a):
-        n = self.rd(d, 1)[0]; m = self.rd(s, 1)[0]
-        self.wr(d + 1 + n, self.rd(s + 1, m)); self.wr(d, bytes([(n + m) & 255])); return d
     def f_PLpos(self, a, b, *x):
         la = self.rd(a, 1)[0]; lb = self.rd(b, 1)[0]
         return self.rd(b + 1, lb).find(self.rd(a + 1, la)) + 1
     def f_numtostring(self, *a): raise RuntimeError("numtostring")
     f_NumToString = f_numtostring
 
-    def mp(self, name):
-        return hp(self.pstr(name).decode("mac_roman"))
     def f_FSRead(self, ref, cnt, buf, *a):
         n = self.r32(cnt); d = self.fds[ref].read(n)
         self.wr(buf, d); self.w32(cnt, len(d))
@@ -1034,8 +802,6 @@ class Emu:
         f = self.fds[ref]; c = f.tell(); f.seek(0, 2); self.w32(p, f.tell()); f.seek(c); return 0
     def f_SetEOF(self, ref, n, *a):
         f = self.fds[ref]; f.truncate(n); return 0
-    def f_GetFPos(self, ref, p, *a):
-        self.w32(p, self.fds[ref].tell()); return 0
     def f_SetFPos(self, ref, mode, off, *a):
         f = self.fds[ref]; off = s32(off)
         mode &= 3
@@ -1098,11 +864,6 @@ class Emu:
         if not os.path.isfile(p):
             self.w16(pb + 16, 0xffd5); return u32(-43)
         self.wr(pb + 32, b"TEXT" + b"MPS " + bytes(12)); self.w16(pb + 16, 0); return 0
-    def f_PBHOpenSync(self, pb, *a):
-        p = self.full(self.r32(pb + 48), self.pstr(self.r32(pb + 18)))
-        if not os.path.isfile(p):
-            self.w16(pb + 16, 0xffd5); return u32(-43)
-        self.w16(pb + 24, self.newfd(open(p, "rb"))); self.w16(pb + 16, 0); return 0
     def f_PBGetCatInfoSync(self, pb, *a):
         did = self.r32(pb + 48); nm = self.r32(pb + 18); idx = self.r16(pb + 28)
         if idx == 0xffff:

@@ -1,18 +1,15 @@
-/* MoreFilesExtras.c -- volume info helpers, probably Jim Luther's MoreFiles (provisional name). Notes: Research/notes/classic-MoreFilesExtras.md */
+/* volume calls, probably from Jim Luther's MoreFiles; the file's name is a guess */
 // COMPILER: CW11
 // COMPILE: -opt l4,schedule604
-// COMPILE-WHY: separately built library part (UI 2.1 headers, 604 scheduling): Research/classic/library-match.md (CLLIB)
+// COMPILE-WHY: a library, built apart from the game's own files
 #include <Types.h>
 #include <Memory.h>
 #include <Files.h>
 #include <Errors.h>
 
-#pragma options align=mac68k
+#include "morefilesextras.h"
 
-pascal OSErr HGetVolParms(ConstStr255Param volName, short vRefNum, GetVolParmsInfoBuffer *volParmsInfo, long *infoSize);
-pascal Ptr GetTempBuffer(long buffReqSize, long *buffActSize);
-pascal OSErr GetVolumeInfoNoName(ConstStr255Param pathname, short vRefNum, HParmBlkPtr pb);
-pascal OSErr DetermineVRefNum(ConstStr255Param pathname, short vRefNum, short *realVRefNum);
+#pragma options align=mac68k
 
 // FUNCTION: EV 0x1006C1A0
 pascal OSErr HGetVolParms(ConstStr255Param volName, short vRefNum, GetVolParmsInfoBuffer *volParmsInfo, long *infoSize)

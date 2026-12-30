@@ -1,11 +1,16 @@
-/* map.h -- the star map. Notes: Research/notes/classic-headers.md */
 #ifndef MAP_H
 #define MAP_H
 
 #include "evglobals.h"
 
+#if EV_VER <= 100
+#define kMapButtons 3
+#else
+#define kMapButtons 4
+#endif
+
 extern DialogPtr mapDialog;
-extern PicHandle mapPics[8];
+extern PicHandle mapPics[kMapButtons * kButtonStates];
 extern Boolean canZoomOut;
 extern Boolean canZoomIn;
 extern Boolean showClearRouteButton;

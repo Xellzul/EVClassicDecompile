@@ -11,6 +11,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
+
 @dataclass
 class Resource:
     type: str
@@ -68,4 +69,3 @@ def load(path: str) -> Fork:
                                       raw[do + 4:do + 4 + dlen], t, r, noff))
     return Fork(raw, data_start, map_start, data_len, map_len, file_attrs,
                 type_list_off, name_list_off, resources)
-

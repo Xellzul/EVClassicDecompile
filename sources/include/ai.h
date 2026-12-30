@@ -1,4 +1,3 @@
-/* ai.h -- ship AI. Notes: Research/notes/classic-headers.md */
 #ifndef AI_H
 #define AI_H
 
@@ -13,7 +12,7 @@ void WimpyTraderAI(ShipObj *ship);
 void BraveTraderAI(ShipObj *ship);
 void WarshipAI(ShipObj *ship);
 void InterceptorAI(ShipObj *ship);
-void AiFighter(ShipObj *ship);
+void NavalAI(ShipObj *ship);
 void EscortAI(ShipObj *ship);
 void DefenseShipAI(ShipObj *ship);
 void HighLevelAIHandler(ShipObj *ship);
@@ -59,7 +58,7 @@ Boolean AIEvalHopelessChase(ShipObj *ship);
 Boolean AIIsShipBusy(ShipObj *ship);
 Boolean AIIsShipLeaving(ShipObj *ship);
 void AICallForHelp(ShipObj *ship);
-void AIEscortFireUnprovoked(ShipObj *ship);
+void AIEscortFireTurretUnprovoked(ShipObj *ship);
 Boolean AIIsShipAttemptingDisable(ShipObj *ship);
 void AIPlunderIfPossible(ShipObj *ship);
 void AIMakeShipStopRefuelling(ShipObj *ship);

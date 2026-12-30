@@ -1,4 +1,3 @@
-/* status.h -- the status panel. Notes: Research/notes/classic-headers.md */
 #ifndef STATUS_H
 #define STATUS_H
 
@@ -6,7 +5,11 @@
 
 void RedrawStatus(void);
 void DrawStatus(void);
+#if EV_VER <= 100
+void DrawStatusRadar(void);
+#else
 void DrawStatusRadar(Boolean quiet);
+#endif
 void DrawStatusNav(void);
 void DrawStatusShield(void);
 void DrawStatusFuel(void);

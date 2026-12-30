@@ -1,119 +1,88 @@
 #!/usr/bin/env python3
-"""Build Escape Velocity 1.0.5 from this repository's sources into a byte-identical copy of the original.
+"""Build the game from this repository's sources, and compare each version with the original.
 
-    python3 buildkit/build.py           build the data fork (PowerPC) and the resource fork (68k)
-    python3 buildkit/build.py check     verify every tool, library, header and game copy the image holds
+    python3 buildkit/build.py [TARGET ...] [-j N]       every version whose downloads are there, or those named
 
-Options:
-    --config FILE    another build.ini (default: buildkit/build.ini)
-    --keep           keep the build root (build.ini [paths] work) for a look at the objects and link maps
+A version's files go to buildkit/out/TARGET/: the data fork (the PowerPC program), .rsrc/ the resource fork (the 68k program) and
+.finf/ the Finder info. Each gets a line
 
-The files go to buildkit/out/classic/: the data fork as the application's name, the resource fork in .rsrc/ and the
-Finder info in .finf/ beside it. The two forks are built by buildkit/tools/link.py and link68.py; the Finder info is
-your copy's. At the end each file's SHA-256 is printed beside the original download's (buildkit/decomp.toml):
-IDENTICAL or DIFFERENT; on DIFFERENT the logs beside the output (classic-data.log, classic-rsrc.log) say where.
+    RESULT TARGET IDENTICAL|DIFFERENT|FAILED SHA-256 PART
+
+and the exit code is 0 when every line says IDENTICAL.
 """
 import argparse
+import hashlib
 import shutil
+import subprocess
 import sys
 import time
-import tomllib
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from buildlib import check as checks, host, work  # noqa: E402
-from buildlib.host import BuildError, say  # noqa: E402
+KIT = Path(__file__).resolve().parent
+sys.path.insert(0, str(KIT / "tools"))
+import compiler  # noqa: E402
+import version  # noqa: E402
 
-NAME = "classic"        # the build root's, the output folder's and the logs' name; unpack/layout.tsv's target
-APP = "Escape Velocity"
-# the tools' runs: (fork, arguments, the file the run writes under build/)
-STEPS = [
-    ("data", ["buildkit/tools/link.py"], "build/Escape Velocity.pef"),
-    ("rsrc", ["buildkit/tools/link68.py"], "build/Escape Velocity.rsrc"),
-]
+NAME = version.TABLES["target"]["macro"].split("_")[0].lower() + "%s"
+# part, the tool that makes it, its place in out/, what the tool wrote, its pin in decomp.toml [target]
+PARTS = [("data fork, PowerPC", "link.py", "", ".pef", "data_fork_sha256"),
+         ("resource fork, 68k", "link68.py", ".rsrc", ".rsrc", "resource_fork_sha256"),
+         ("Finder info", None, ".finf", ".finf", "finder_info_sha256")]
 
 
-def build(cfg, keep):
-    tcfg = tomllib.loads((host.KIT / "decomp.toml").read_text(encoding="utf-8"))["target"]
-    pin = {"data": tcfg["data_fork_sha256"], "rsrc": tcfg["resource_fork_sha256"], "finf": tcfg["finder_info_sha256"]}
-    out = cfg.out(NAME)
-    for sub in (".rsrc", ".finf"):
-        (out / sub).mkdir(exist_ok=True)
-    dest = {"data": out / APP, "rsrc": out / ".rsrc" / APP, "finf": out / ".finf" / APP}
-    for f in dest.values():
-        f.unlink(missing_ok=True)
-    results = []
-    root = work.make(cfg, NAME)
-    try:
-        for fork, args, made in STEPS:
-            say("  %s fork: python3 %s" % ({"data": "data", "rsrc": "resource"}[fork], " ".join(args)))
-            t0 = time.time()
-            log = out / ("%s-%s.log" % (NAME, fork))
-            rc, text = host.run([sys.executable, *args], cwd=root, env=host.env(PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1"), log=log)
-            f = root / made
-            if rc or not f.is_file():
-                tail = "\n".join(text.strip().splitlines()[-12:])
-                say("    FAILED (exit %d; the whole output is in %s):\n%s" % (rc, log, tail))
-                results.append((fork, None, pin[fork], "FAILED"))
-                continue
-            shutil.copyfile(f, dest[fork])
-            sha = host.sha256(dest[fork])
-            results.append((fork, sha, pin[fork], "IDENTICAL" if sha == pin[fork] else "DIFFERENT"))
-            say("    %s, %d B, %.0f s" % (dest[fork], dest[fork].stat().st_size, time.time() - t0))
-    finally:
-        if not keep:
-            shutil.rmtree(root, ignore_errors=True)
-    finf = cfg.path("paths", "game") / Path(tcfg["finder_info"]).relative_to("game")
-    if finf.is_file():
-        shutil.copyfile(finf, dest["finf"])
-        sha = host.sha256(dest["finf"])
-        # not built: your copy's, as the download holds it
-        results.append(("finf", sha, pin["finf"], "IDENTICAL (your copy's)" if sha == pin["finf"] else "DIFFERENT"))
-    else:
-        results.append(("finf", None, pin["finf"], "FAILED (no Finder info in your copy)"))
-    return results
+def absent(cfg):
+    """what the version is built with and the kit has not got"""
+    names = compiler.inputs(cfg)
+    return [n for n in names if not any(Path(version.path(n + end)).exists() for end in ("", ".data"))]
+
+
+def build(number, jobs):
+    """returns whether every part is the original's"""
+    cfg, target = version.config(number), NAME % number
+    app = Path(cfg["target"]["data_fork"]).name
+    made = version.build_folder(number)
+    out = KIT / "out" / target
+    shutil.rmtree(out, ignore_errors=True)
+    good, failed = True, False
+    for part, tool, folder, end, pin in PARTS:
+        if tool:
+            r = subprocess.run([sys.executable, "-u", KIT / "tools" / tool, "--version", number, "-j", str(jobs)])
+            failed = r.returncode != 0
+        sha = "-"
+        if not failed:
+            (out / folder).mkdir(parents=True, exist_ok=True)
+            data = Path(made, app + end).read_bytes()
+            (out / folder / app).write_bytes(data)
+            sha = hashlib.sha256(data).hexdigest()
+        verdict = "FAILED" if failed else "IDENTICAL" if sha == cfg["target"][pin] else "DIFFERENT"
+        good &= verdict == "IDENTICAL"
+        print("RESULT %s %s %s %s" % (target, verdict, sha, part), flush=True)
+    return good
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter,
-                                 epilog=__doc__.split("\n\n", 1)[1])
-    ap.add_argument("action", nargs="?", choices=["check"], help="check: verify every tool, library, header and game copy the image holds")
-    ap.add_argument("--config", default=str(Path(__file__).resolve().parent / "build.ini"))
-    ap.add_argument("--keep", action="store_true")
+    names = {NAME % n: n for n in version.VERSIONS}
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("targets", nargs="*", metavar="TARGET", help=", ".join(names))
+    ap.add_argument("-j", type=int, default=4, metavar="N", help="compile N units at a time")
     a = ap.parse_args()
-    cfg = host.Config(a.config)
-    listed = cfg.path("paths", "targets")
-    ready = listed.is_file() and NAME in listed.read_text().split()
-
-    if a.action == "check":
-        say("Checking the tools, libraries, headers and originals the image holds ...")
-        bad = checks.check(cfg, [NAME] if ready else [])
-        say("check: %s" % ("everything is in place" if not bad else "%d problem(s) above" % bad))
-        return 1 if bad or not ready else 0
-
-    if not ready:
-        raise BuildError("the image was built without some of its inputs (input-files/README.md): rebuild it with "
-                         "all of them in the folder")
-    say("== Escape Velocity 1.0.5 -> %s" % cfg.out(NAME))
-    t0 = time.time()
-    try:
-        rows = build(cfg, a.keep)
-    except BuildError as e:
-        say("FAILED: %s" % e)
-        rows = [("data", None, "-", "FAILED"), ("rsrc", None, "-", "FAILED")]
-    say("   %.0f s" % (time.time() - t0))
-
-    say("")
-    say("%-5s %-64s %s" % ("fork", "SHA-256 of the build", "against the original"))
-    for fork, sha, pin, verdict in rows:
-        say("%-5s %-64s %s" % (fork, sha or "-", verdict))
-        say("%-5s %-64s %s" % ("", pin, "(the original's)"))
-    return 0 if all(r[3].startswith("IDENTICAL") for r in rows) else 1
+    good, bad, left = [], [], []
+    for t in a.targets or names:
+        if t not in names:
+            ap.error("no target %s: %s" % (t, ", ".join(names)))
+        t0 = time.time()
+        gone = absent(version.config(names[t]))
+        if gone:
+            left.append(t)
+            print("%s: not here: %s" % (t, ", ".join(gone)))
+            continue
+        print("== %s" % t, flush=True)
+        (good if build(names[t], a.j) else bad).append(t)
+        print("   %.0f s" % (time.time() - t0), flush=True)
+    print("identical: %s%s%s" % (" ".join(good) or "none", "; NOT identical: " + " ".join(bad) if bad else "",
+                                 "; not built, without their downloads: " + " ".join(left) if left else ""))
+    return 0 if good and not bad and not (left and a.targets) else 1
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except BuildError as e:
-        say("ERROR: %s" % e)
-        sys.exit(2)
+    sys.exit(main())

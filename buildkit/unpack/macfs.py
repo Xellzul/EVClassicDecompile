@@ -1,5 +1,4 @@
-"""Classic Mac containers, read without mounting or running anything: HFS volumes, MacBinary and the forks of an
-Installer VISE archive (vise_ev.py)."""
+"""HFS volumes, AppleDouble files, and the forks in an Installer VISE archive."""
 import struct
 import zlib
 
@@ -73,7 +72,7 @@ class Hfs:
             node = u32(n, 0)
 
     def files(self):
-        """(path parts below the volume, catalog record) of every file"""
+        """(folders and name below the volume, catalog record) of every file"""
         dirs, files = {}, []
         for key, data in self.leaves(self.ct):
             parent, name = u32(key, 2), key[7:7 + key[6]].decode("mac_roman")
@@ -94,12 +93,13 @@ class Hfs:
                 self.fork(self.extents(data[86:98]), u32(data, 36), fid, 0xFF))
 
 
-# -- wrappers ----------------------------------------------------------------------------------------
-def macbinary(path):
-    d = open(path, "rb").read()
-    dl, rl = struct.unpack(">II", d[83:91])
-    ro = 128 + ((dl + 127) // 128) * 128
-    return d[128:128 + dl], d[ro:ro + rl]
+def appledouble_rsrc(b):
+    """the resource fork in an AppleDouble file"""
+    for i in range(u16(b, 24)):
+        kind, at, size = struct.unpack_from(">III", b, 26 + 12 * i)
+        if kind == 2:
+            return b[at:at + size]
+    return b""
 
 
 # -- Installer VISE: a member fork (pair-swapped, optionally substituted, raw deflate) ------------------

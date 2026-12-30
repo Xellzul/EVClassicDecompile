@@ -1,7 +1,7 @@
-/* Search.c -- catalog search with a software fallback, probably Jim Luther's MoreFiles Search.c (provisional name). Notes: Research/notes/classic-Search.md */
+/* catalog search, probably Jim Luther's from MoreFiles; the file's name is a guess */
 // COMPILER: CW11
 // COMPILE: -opt l4,schedule604
-// COMPILE-WHY: separately built library part (UI 2.1 headers, 604 scheduling): Research/classic/library-match.md (CLLIB)
+// COMPILE-WHY: a library, built apart from the game's own files
 #include <Types.h>
 #include <Memory.h>
 #include <Files.h>
@@ -10,6 +10,9 @@
 #include <Timer.h>
 #include <TextUtils.h>
 #include <MixedMode.h>
+
+#include "morefilesextras.h"
+#include "search.h"
 
 enum {
 	kAdditionalLevelRecs = 20
@@ -33,11 +36,6 @@ typedef struct ExtendedTMTask {
 	TMTask		theTask;
 	Boolean		stopSearch;
 } ExtendedTMTask;
-
-pascal OSErr GetVolumeInfoNoName(ConstStr255Param pathname, short vRefNum, HParmBlkPtr pb);
-pascal OSErr DetermineVRefNum(ConstStr255Param pathname, short vRefNum, short *realVRefNum);
-pascal OSErr HGetVolParms(ConstStr255Param volName, short vRefNum, GetVolParmsInfoBuffer *volParmsInfo, long *infoSize);
-pascal Ptr GetTempBuffer(long buffReqSize, long *buffActSize);
 
 static LevelRecHandle	gStack;
 static Size				gStackSize;

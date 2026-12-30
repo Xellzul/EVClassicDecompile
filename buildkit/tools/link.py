@@ -1,18 +1,12 @@
-"""Build Escape Velocity 1.0.5's PPC data fork end to end and compare it with the target.
+"""The PowerPC program: compile its units, link them, compare with the original.
 
-    python buildkit/tools/link.py
+    python buildkit/tools/link.py [--version N] [-j N]
 
-1. compile every sources/**/*.c with decomp.toml's compiler and flags (a file's `// COMPILE:` line replaces the
-   flags and its `// COMPILER:` the compiler), in link order (first FUNCTION marker address);
-2. stage the prebuilt libraries ([link] libs: the CW11 Gold CD's runtime and ANSI libraries, SAT 2.3.8) at their
-   addresses and the stub libraries;
-3. link with the period linker, MWLinkPPC 1.7 (CW11 Gold's MPW tool under buildkit/tools/mpwhost; every symbol must
-   resolve);
-4. patch the stamp, write build/Escape Velocity.pef;
-5. report the first differing offset against the target (and the function holding it).
+decomp.toml [link] is the project: `order`, the units and libraries as they follow in the program, the import libraries, and
+what no tool of ours writes. The output is build/<application>.pef; the linker's map, its messages and its resource fork,
+which forkbuild.py reads, are in build/link/.
 """
-from __future__ import annotations
-
+import argparse
 import os
 import re
 import shutil
@@ -20,172 +14,137 @@ import struct
 import subprocess
 import sys
 
-TOOLS = os.path.dirname(os.path.abspath(__file__))                   # buildkit/tools
-ROOT = os.path.dirname(os.path.dirname(TOOLS))                         # the repository
-sys.path.insert(0, TOOLS)
-import cwppc  # noqa: E402
+import compiler
+import version
 
-BUILD = os.path.join(ROOT, "build")
-OBJ = os.path.join(BUILD, "obj")
-LNK = os.path.join(BUILD, "link")
-PEF_OUT = os.path.join(BUILD, "Escape Velocity.pef")
-
-UNDEF = re.compile("undefined [‘'](.*?)[’'] \\((code|data|descriptor)\\)")
-MPLF = b"MPLFCWIE"      # a CodeWarrior object/library file
-STUB = b"stubMPS "      # a PEF stub (import) library
+J = os.path.join
 
 
-def p(rel: str) -> str:
-    return os.path.join(ROOT, *rel.split("/"))
-
-
-def source_files(roots) -> list[tuple[int, str]]:
-    found, dataonly = [], []
-    for root in roots:
-        for d, _, fs in os.walk(p(root)):
-            for f in fs:
-                if not f.endswith(".c"):
-                    continue
-                path = os.path.join(d, f)
-                _, funcs = cwppc.read_source(path)
-                if funcs:
-                    found.append((min(a for a, _ in funcs), path))
-                else:
-                    # A data-only object has no FUNCTION marker: `// LINK-AFTER: <File>.c` places
-                    # it right behind that file in link order.
-                    m = re.search(r"^// LINK-AFTER:\s*(.+?)\s*$", open(path, encoding="latin-1").read(), re.M)
-                    if m:
-                        dataonly.append((m.group(1), path))
-    for after, path in dataonly:
-        base = next((a for a, f in found if os.path.basename(f) == after), None)
-        if base is None:
-            sys.exit(f"{path}: LINK-AFTER {after} names no source file with functions")
-        found.append((base + 0.5, path))
-    return sorted(found)
-
-
-def compile_sources(cfg, files):
-    """Returns [(first_addr, obj)]; exits if any source fails to compile."""
-    os.makedirs(OBJ, exist_ok=True)
-    out, failed = [], []
-    for addr, src in files:
-        stem = os.path.splitext(os.path.basename(src))[0]
-        obj = os.path.join(OBJ, stem.replace(" ", "_") + ".o")
-        flags, _ = cwppc.read_source(src)
-        if flags is None:
-            flags = cfg["build"]["default_flags"].split()
-        # CW7 Gold's MPW MWCPPC 1.3 predates the option and rejects it ("unexpected parameter"):
-        # the QCAPI.c part. Its objects carry no exception hunks anyway.
-        if not any(f.startswith("-Cpp_exceptions") for f in flags) and cwppc.file_compiler(src) != "CW7":
-            flags = flags + ["-Cpp_exceptions", "off"]
-        compiler = cwppc.file_compiler(src) or cfg["build"]["compiler"]
-        try:
-            shutil.copyfile(cwppc.compile_object(cfg, src, flags, compiler), obj)
-        except SystemExit as e:
-            print(f"  {os.path.basename(src)}: COMPILE FAILED\n{str(e)[:400]}")
-            failed.append(os.path.basename(src))
-            continue
-        out.append((addr, obj))
-        print(f"  {os.path.basename(src)}: ok")
-    if failed:
-        sys.exit("not linking: %s failed to compile" % ", ".join(failed))
+def lib_members(d):
+    """{name: (its 20 byte record, its object)} of a PowerPC library, in its order"""
+    out = {}
+    for k in range(struct.unpack_from(">I", d, 24)[0]):
+        _date, name, _path, at, size = struct.unpack_from(">5I", d, 28 + 20 * k)
+        out[d[name:d.index(b"\0", name)].decode("mac_roman")] = 28 + 20 * k, d[at:at + size]
     return out
 
 
-def stage_libs(lk):
-    """Copy the libraries into the link dir under plain names, each with the Finder type the MPW tool looks at.
-    Returns [(link address, staged name)]."""
-    os.makedirs(LNK, exist_ok=True)
-    libs = []
-    for i, lib in enumerate(lk["libs"]):
-        src, dst = p(lib["file"]), "lib%d.lib" % i
-        if not os.path.exists(src):
-            sys.exit(f"library missing: {lib['file']} (decomp.toml [link] says where it comes from)")
-        shutil.copyfile(src, os.path.join(LNK, dst))
-        open(os.path.join(LNK, dst + ".finf"), "wb").write(MPLF)
-        libs.append((lib["at"], dst))
-    for lib in lk["stub_libs"]:
-        src = os.path.join(p(lk["stub_dir"]), lib)
-        if not os.path.exists(src):
-            sys.exit(f"stub library missing: {lk['stub_dir']}/{lib} (decomp.toml [link] says where it comes from)")
-        shutil.copyfile(src, os.path.join(LNK, lib))
-        open(os.path.join(LNK, lib + ".finf"), "wb").write(STUB)
-    return libs
+def library(spec):
+    """the bytes of a library: a file, or one with some of its objects taken from another file"""
+    def read(name):
+        with open(version.path(name), "rb") as f:
+            return f.read()
+    if isinstance(spec, str):
+        return read(spec)
+    d = bytearray(read(spec["file"]))
+    ours, other = lib_members(bytes(d)), lib_members(read(spec["newer"]))
+    for name in spec["objects"]:
+        obj = other[name][1]
+        d += bytes(-len(d) % 4)
+        struct.pack_into(">2I", d, ours[name][0] + 12, len(d), len(obj))
+        d += obj
+    return bytes(d)
 
 
-def link(lk, inputs):
-    """MWLinkPPC 1.7 under tools/mpwhost/mwlink68k.py (cwemu's StdCLib/Toolbox shim plus the Resource Manager
-    subset: it writes the cfrg) in LNK; returns (text, path of the PEF or None)."""
-    libs = []
-    for lib in lk["stub_libs"]:
-        if lib in lk["weak_libs"]:
-            libs.append("-wi")
-        libs.append(lib)
-    host = os.path.join(TOOLS, "mpwhost", "mwlink68k.py")
-    r = subprocess.run([sys.executable, "-I", host, p(lk["linker"]), LNK, "--", "-xm", "a", "-stacksize",
-                        str(lk["stacksize"]), "-name", lk["fragname"], "-map", "map.txt", "-o", "EV", *inputs, *libs],
-                       capture_output=True)
-    text = (r.stdout + r.stderr).decode("mac_roman").replace("\r", "\n")
-    mp = os.path.join(LNK, "map.txt")
-    if os.path.exists(mp):      # the MPW tool writes Mac text: CR line ends, Mac Roman
-        t = open(mp, "rb").read().decode("mac_roman").replace("\r", "\n")
-        open(mp, "w", encoding="latin-1", errors="replace", newline="\n").write(t)
-    out = os.path.join(LNK, "EV")
-    ok = os.path.exists(out) and os.path.getsize(out) > 0 and "Linker Error" not in text
-    return text, (out if ok else None)
+def link(cfg, objects, work):
+    """returns the linker's output, a PEF"""
+    lk, module = cfg["link"], cfg["target"]["module"]
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+
+    def stage(name, data, kind):
+        """an input, with the Finder's type and creator that the linker looks at"""
+        if not data:
+            sys.exit("an input of the link is empty: " + name)
+        with open(J(work, name), "wb") as f, open(J(work, name + ".finf"), "wb") as g:
+            f.write(data)
+            g.write(kind)
+        return name
+
+    inputs = []
+    for n in lk["order"]:
+        if n.startswith("lib:"):
+            inputs.append(stage(n[4:] + ".lib", library(lk["lib_" + n[4:]]), b"MPLFCWIE"))
+        else:
+            with open(J(objects, n + ".o"), "rb") as f:
+                inputs.append(stage(n + ".o", f.read(), b"MPLFCWIE"))
+    for n in lk["stub_libs"]:
+        inputs += ["-wi"] * (n in lk["weak_libs"]) + [stage(n, library(lk["stub_dir"] + "/" + n), b"stubMPS ")]
+    r = subprocess.run([sys.executable, "-I", J(version.TOOLS, "mpwhost", "mwlink68k.py"), version.path(lk["linker"]) + ".data",
+                        work, "--", "-xm", "a", "-stacksize", str(lk["stacksize"]), "-name", lk["fragname"], "-map", "map.txt",
+                        "-o", module, *inputs], capture_output=True)
+    said = (r.stdout + r.stderr).decode("mac_roman").replace("\r", "\n")
+    out = J(work, module)
+    if "undefined" in said or "Linker Error" in said or not os.path.exists(out) or not os.path.getsize(out):
+        sys.exit("NOT LINKED\n" + said[-4000:])
+    with open(out, "rb") as f:
+        return f.read()
 
 
-def code_map(path):
-    syms = {}
-    for line in open(path, encoding="latin-1"):
-        m = re.match(r"^([0-9A-F]{6})\tPR\s+\.?(\S+?)\s*(?:\s+file\s*=.*)?$", line.rstrip("\n"))
-        if m:
-            syms.setdefault(m.group(2), int(m.group(1), 16))
-    return syms
+def sections(d):
+    """[(name, bytes)] of a PEF"""
+    out = []
+    for k in range(struct.unpack_from(">H", d, 32)[0]):
+        size, at, kind = struct.unpack_from(">2IB", d, 40 + 28 * k + 16)
+        out.append(({0: "code", 4: "loader"}.get(kind, "data, packed"), bytes(d[at:at + size])))
+    return out
 
 
-def report(cfg, ours):
-    tgt = open(p(cfg["target"]["data_fork"]), "rb").read()
-    print(f"\nsize: ours {len(ours)}, target {len(tgt)}")
-    first = next((i for i, (a, b) in enumerate(zip(ours, tgt)) if a != b), None)
-    if first is None:
-        print("first differing offset: none" + (" (the data fork is identical)" if len(ours) == len(tgt) else ", sizes differ"))
-        return
-    print(f"first differing offset: {first} (0x{first:X})")
-    # section 0 of the PEF container is the code: its packed size and container offset, from its section header
-    code_len, code_off = struct.unpack(">II", tgt[40 + 16:40 + 24])
-    if code_off <= first < code_off + code_len:
-        rel = first - code_off
-        at = [(o, n) for n, o in code_map(os.path.join(LNK, "map.txt")).items() if o <= rel]
-        if at:
-            o, n = max(at)
-            print(f"  in code at 0x{cfg['ppc']['code_base'] + rel:08X}: {n} +0x{rel - o:X}")
+def functions(work):
+    """[(offset, name)] of the program's code, from the linker's map"""
+    with open(J(work, "map.txt"), encoding="mac_roman", newline="") as f:
+        return sorted((int(m[1], 16), m[2]) for m in re.finditer(r"([0-9A-F]{6})\tPR\s+\.?(\S+)", f.read()))
+
+
+def differences(ours, theirs, names):
+    """where OURS is not THEIRS: the functions [(offset, name)] that hold the differing bytes; after another size only the first"""
+    at = [i for i in range(min(len(ours), len(theirs))) if ours[i] != theirs[i]]
+    if len(ours) != len(theirs):
+        at = at[:1] or [min(len(ours), len(theirs))]
+    out = []
+    for i in at:
+        n = next((n for a, n in reversed(names) if a <= i), "+0x%X" % i)
+        if n not in out:
+            out.append(n)
+    return out
+
+
+def report(what, ours, theirs, names=()):
+    bad = [] if ours == theirs else differences(ours, theirs, names)
+    if bad:
+        print("  %s: %d bytes, the original has %d; different: %s%s" % (what, len(ours), len(theirs), ", ".join(bad[:12]),
+                                                                        " and %d more" % (len(bad) - 12) if len(bad) > 12 else ""))
+    return not bad
+
+
+def program(cfg):
+    """link the objects, write the program, compare it with the original"""
+    original = version.path(cfg["target"]["data_fork"])
+    out = J(version.BUILD, os.path.basename(original) + ".pef")
+    if os.path.exists(out):
+        os.remove(out)
+    work = J(version.BUILD, "link")
+    fork = bytearray(link(cfg, J(version.BUILD, "ppc"), work))
+    for at, data in cfg["link"]["unwritten"]:
+        fork[at:at + len(data) // 2] = bytes.fromhex(data)
+    with open(out, "wb") as f:
+        f.write(fork)
+
+    with open(original, "rb") as f:
+        theirs = f.read()
+    same = report("the whole file", bytes(fork), theirs)
+    for (name, x), (_, y) in zip(sections(fork), sections(theirs)):
+        report(name, x, y, functions(work) if name == "code" else ())
+    print("%s: %d bytes, %s" % (out, len(fork), "the original's" if same else "DIFFERENT"))
 
 
 def main():
-    cfg = cwppc.load_config()
-    lk = cfg["link"]
-    shutil.rmtree(LNK, ignore_errors=True)
-    print("compiling sources")
-    comp = compile_sources(cfg, source_files(cfg["source"]["roots"]))
-    libs = stage_libs(lk)
-    # link order = address order: the objects by first FUNCTION marker, each library at its [link] address
-    order = []
-    for addr, obj in comp:
-        nm = os.path.basename(obj)
-        shutil.copyfile(obj, os.path.join(LNK, nm))
-        open(os.path.join(LNK, nm + ".finf"), "wb").write(MPLF)
-        order.append((addr, nm))
-    text, out = link(lk, [nm for _, nm in sorted(order + libs)])
-    undefined = UNDEF.findall(text)
-    if out is None or undefined:
-        print(text[-3000:])
-        sys.exit("link failed" + (f": {len(undefined)} undefined symbols" if undefined else ""))
-    fork = bytearray(open(out, "rb").read())
-    fork[16:20] = struct.pack(">I", lk["stamp"])
-    open(PEF_OUT, "wb").write(fork)
-    report(cfg, bytes(fork))
-    print(f"\nwrote {PEF_OUT}")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("-j", type=int, default=4, metavar="N", help="compile N units at a time")
+    a = ap.parse_args()
+    cfg = version.config()
+    compiler.build(cfg, "ppc", compiler.units(cfg, "ppc"), a.j)
+    program(cfg)
 
 
 if __name__ == "__main__":
